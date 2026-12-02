@@ -1,19 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 pragma solidity ^0.8.34;
 
-import { Test } from "../../../lib/forge-std/src/Test.sol";
-
 import { Arbitrum as SkyArbitrum } from "../../../lib/sky-pau-registry/src/Arbitrum.sol";
 
 import { Arbitrum } from "../../../lib/spark-address-registry/src/Arbitrum.sol";
 import { Ethereum } from "../../../lib/spark-address-registry/src/Ethereum.sol";
 
-import { IAccessControls }         from "../../../lib/diamond-pau/src/interfaces/IAccessControls.sol";
-import { IBeacon }                 from "../../../lib/diamond-pau/src/interfaces/IBeacon.sol";
-import { IController }             from "../../../lib/diamond-pau/src/interfaces/IController.sol";
-import { IEnumerableIntegrations } from "../../../lib/diamond-pau/src/interfaces/IEnumerableIntegrations.sol";
-import { IPAUFactory }             from "../../../lib/diamond-pau/src/interfaces/IPAUFactory.sol";
-import { IRateLimits }             from "../../../lib/diamond-pau/src/interfaces/IRateLimits.sol";
+import { IPAUFactory } from "../../../lib/diamond-pau/src/interfaces/IPAUFactory.sol";
+import { IRateLimits } from "../../../lib/diamond-pau/src/interfaces/IRateLimits.sol";
 
 import { IFacet } from "../../../lib/diamond-pau/src/facets/IFacet.sol";
 
@@ -22,41 +16,12 @@ import { ILayerZeroFacet }          from "../../../lib/diamond-pau/src/facets/la
 import { ISparkVaultController }    from "../../../lib/diamond-pau/src/facets/spark-vault/ISparkVaultController.sol";
 import { ITransferAssetController } from "../../../lib/diamond-pau/src/facets/transfer-asset/ITransferAssetController.sol";
 
+import { IAdministeredAgentLike } from "../../interfaces/IAdministeredAgentLike.sol";
+import { ISparkVaultLike }        from "../../interfaces/ISparkVaultLike.sol";
+
+import { DeploymentTestBase } from "../../TestBase.t.sol";
+
 import { ArbitrumSparkSpUSDTPayload } from "./ArbitrumSparkSpUSDTPayload.sol";
-
-interface IAdministeredAgentLike {
-
-    error NotActor();
-
-    error NotGrantor();
-
-    function addActor(address account) external;
-
-    function call(address target, bytes memory data) external payable returns (bytes memory result);
-
-    function actorCount() external view returns (uint256);
-
-    function adminCount() external view returns (uint256);
-
-    function grantorCount() external view returns (uint256);
-
-    function revokerCount() external view returns (uint256);
-
-    function getIsActor(address account) external view returns (bool);
-
-    function getIsAdmin(address account) external view returns (bool);
-
-    function getIsGrantor(address account) external view returns (bool);
-
-    function getIsRevoker(address account) external view returns (bool);
-
-}
-
-interface IAdministeredAgentFactoryLike {
-
-    function isInstance(address instance) external view returns (bool);
-
-}
 
 interface IERC20Like {
 
@@ -78,25 +43,7 @@ interface IOFTLike {
 
 }
 
-interface ISparkVaultLike {
-
-    function TAKER_ROLE() external view returns (bytes32);
-
-    function grantRole(bytes32 role, address account) external;
-
-    function hasRole(bytes32 role, address account) external view returns (bool);
-
-    function totalAssets() external view returns (uint256);
-
-    function totalSupply() external view returns (uint256);
-
-}
-
-abstract contract ArbitrumSparkSpUSDTPayloadTestBase is Test {
-
-    bytes32 internal constant DEFAULT_ADMIN_ROLE = 0x00;
-    bytes32 internal constant ALLOCATOR_ROLE     = keccak256("ALLOCATOR_ROLE");
-    bytes32 internal constant CONTROLLER_ROLE    = keccak256("CONTROLLER");
+abstract contract ArbitrumSparkSpUSDTPayloadTestBase is DeploymentTestBase {
 
     address internal constant PAU_BEACON = Arbitrum.SPARK_BEACON;
 
@@ -111,8 +58,6 @@ abstract contract ArbitrumSparkSpUSDTPayloadTestBase is Test {
 
     bytes32 internal constant ETHEREUM_SPUSDT_ALM_PROXY = bytes32(uint256(uint160(0x982e90885e21cfDE0557A96bac1a65Fdafc0D29b)));
 
-    address internal deploymentPayload;
-
     address internal plannerAgent;
     address internal sparkAgent;
 
@@ -120,8 +65,6 @@ abstract contract ArbitrumSparkSpUSDTPayloadTestBase is Test {
     address internal spUSDTPAU_almProxy;
     address internal spUSDTPAU_controller;
     address internal spUSDTPAU_rateLimits;
-
-    address internal user = makeAddr("user");
 
     function setUp() public virtual {
         vm.createSelectFork(getChain("arbitrum_one").rpcUrl, _getBlock());
@@ -160,106 +103,39 @@ abstract contract ArbitrumSparkSpUSDTPayloadTestBase is Test {
     /*** Helper Functions                                                                       ***/
     /**********************************************************************************************/
 
-    function _deployedContracts() internal view returns (address[6] memory) {
-        return [
-            plannerAgent,
-            sparkAgent,
-            spUSDTPAU_accessControls,
-            spUSDTPAU_almProxy,
-            spUSDTPAU_controller,
-            spUSDTPAU_rateLimits
-        ];
+    function _deployedContracts() internal view returns (address[] memory deployed) {
+        deployed = new address[](6);
+
+        deployed[0] = plannerAgent;
+        deployed[1] = sparkAgent;
+        deployed[2] = spUSDTPAU_accessControls;
+        deployed[3] = spUSDTPAU_almProxy;
+        deployed[4] = spUSDTPAU_controller;
+        deployed[5] = spUSDTPAU_rateLimits;
     }
 
-    function _agents() internal view returns (address[2] memory) {
-        return [plannerAgent, sparkAgent];
+    function _agents() internal view returns (address[] memory agents) {
+        agents = new address[](2);
+
+        agents[0] = plannerAgent;
+        agents[1] = sparkAgent;
     }
 
     // Role based access controlled contracts deployed by the deploymentPayload.
-    function _accessControlled() internal view returns (address[3] memory) {
-        return [spUSDTPAU_accessControls, spUSDTPAU_almProxy, spUSDTPAU_rateLimits];
+    function _accessControlled() internal view returns (address[] memory accessControlled) {
+        accessControlled = new address[](3);
+
+        accessControlled[0] = spUSDTPAU_accessControls;
+        accessControlled[1] = spUSDTPAU_almProxy;
+        accessControlled[2] = spUSDTPAU_rateLimits;
     }
 
-    /**********************************************************************************************/
-    /*** Assertion Helpers                                                                      ***/
-    /**********************************************************************************************/
+    function _roles() internal pure returns (bytes32[] memory roles) {
+        roles = new bytes32[](3);
 
-    function _assertWiring(address controller, address accessControls, address almProxy, address rateLimits)
-        internal view
-    {
-        assertEq(IController(controller).accessControls(), accessControls);
-        assertEq(IController(controller).proxy(),          almProxy);
-        assertEq(IController(controller).rateLimits(),     rateLimits);
-        assertEq(IController(controller).beacon(),         PAU_BEACON);
-    }
-
-    // Asserts the Controller wires exactly `ids`, in order, with the Beacon's config for each.
-    function _assertIntegrations(address controller, bytes32[] memory ids) internal view {
-        IEnumerableIntegrations.Integration[] memory actual = IController(controller).integrations();
-
-        assertEq(actual.length, ids.length);
-
-        for (uint256 i; i < ids.length; ++i) {
-            assertEq(actual[i].id, ids[i]);
-
-            IEnumerableIntegrations.Config memory expected = IBeacon(PAU_BEACON).getConfig(ids[i]);
-
-            assertNotEq(expected.facet, address(0));
-
-            assertEq(actual[i].config.facet,        expected.facet);
-            assertEq(actual[i].config.wires.length, expected.wires.length);
-
-            for (uint256 j; j < expected.wires.length; ++j) {
-                assertEq(actual[i].config.wires[j].callSelector,     expected.wires[j].callSelector);
-                assertEq(actual[i].config.wires[j].delegateSelector, expected.wires[j].delegateSelector);
-
-                IEnumerableIntegrations.Dispatch memory dispatch =
-                    IController(controller).getDispatch(expected.wires[j].callSelector);
-
-                assertEq(dispatch.facet,            expected.facet);
-                assertEq(dispatch.delegateSelector, expected.wires[j].delegateSelector);
-            }
-        }
-    }
-
-    function _assertRateLimit(address rateLimits, bytes32 key, uint256 maxAmount, uint256 slope) internal view {
-        IRateLimits.RateLimitData memory data = IRateLimits(rateLimits).getRateLimitData(key);
-
-        assertEq(data.maxAmount,   maxAmount);
-        assertEq(data.slope,       slope);
-        assertEq(data.lastAmount,  maxAmount);
-        assertEq(data.lastUpdated, block.timestamp);
-
-        assertEq(IRateLimits(rateLimits).getCurrentRateLimit(key), maxAmount);
-    }
-
-    function _assertOnlyMember(address target, bytes32 role, address account) internal view {
-        assertEq(IAccessControls(target).getRoleMemberCount(role), 1);
-        assertEq(IAccessControls(target).getRoleMember(role, 0),   account);
-    }
-
-    function _assertAgent(address agent, address[] memory actors, address[] memory revokers, address grantor)
-        internal view
-    {
-        IAdministeredAgentLike agent_ = IAdministeredAgentLike(agent);
-
-        assertEq(agent_.adminCount(),                        1);
-        assertEq(agent_.getIsAdmin(Arbitrum.SPARK_EXECUTOR), true);
-
-        assertEq(agent_.actorCount(), actors.length);
-
-        for (uint256 i; i < actors.length; ++i) {
-            assertEq(agent_.getIsActor(actors[i]), true);
-        }
-
-        assertEq(agent_.revokerCount(), revokers.length);
-
-        for (uint256 i; i < revokers.length; ++i) {
-            assertEq(agent_.getIsRevoker(revokers[i]), true);
-        }
-
-        assertEq(agent_.grantorCount(),        1);
-        assertEq(agent_.getIsGrantor(grantor), true);
+        roles[0] = DEFAULT_ADMIN_ROLE;
+        roles[1] = ALLOCATOR_ROLE;
+        roles[2] = CONTROLLER_ROLE;
     }
 
 }
@@ -274,15 +150,7 @@ contract ArbitrumSparkSpUSDTPayloadTest_Payload is ArbitrumSparkSpUSDTPayloadTes
     }
 
     function test_deploymentPayload_deployedAddresses() external view {
-        address[6] memory deployed = _deployedContracts();
-
-        for (uint256 i; i < deployed.length; ++i) {
-            assertGt(deployed[i].code.length, 0);
-
-            for (uint256 j = i + 1; j < deployed.length; ++j) {
-                assertNotEq(deployed[i], deployed[j]);
-            }
-        }
+        _assertDeployedContracts(_deployedContracts());
 
         IPAUFactory pauFactory = IPAUFactory(Arbitrum.SPARK_PAU_FACTORY);
 
@@ -291,33 +159,11 @@ contract ArbitrumSparkSpUSDTPayloadTest_Payload is ArbitrumSparkSpUSDTPayloadTes
         assertEq(pauFactory.isController(spUSDTPAU_controller),         true);
         assertEq(pauFactory.isRateLimits(spUSDTPAU_rateLimits),         true);
 
-        IAdministeredAgentFactoryLike agentFactory = IAdministeredAgentFactoryLike(SkyArbitrum.ADMINISTERED_AGENT_FACTORY);
-
-        assertEq(agentFactory.isInstance(plannerAgent), true);
-        assertEq(agentFactory.isInstance(sparkAgent),   true);
+        _assertAgentFactoryInstances(SkyArbitrum.ADMINISTERED_AGENT_FACTORY, _agents());
     }
 
     function test_deploymentPayload_holdsNoRoles() external view {
-        address[3] memory accessControlled = _accessControlled();
-
-        bytes32[3] memory roles = [DEFAULT_ADMIN_ROLE, ALLOCATOR_ROLE, CONTROLLER_ROLE];
-
-        for (uint256 i; i < accessControlled.length; ++i) {
-            for (uint256 j; j < roles.length; ++j) {
-                assertEq(IAccessControls(accessControlled[i]).hasRole(roles[j], deploymentPayload), false);
-            }
-        }
-
-        address[2] memory agents = _agents();
-
-        for (uint256 i; i < agents.length; ++i) {
-            IAdministeredAgentLike agent = IAdministeredAgentLike(agents[i]);
-
-            assertEq(agent.getIsAdmin(deploymentPayload),   false);
-            assertEq(agent.getIsActor(deploymentPayload),   false);
-            assertEq(agent.getIsRevoker(deploymentPayload), false);
-            assertEq(agent.getIsGrantor(deploymentPayload), false);
-        }
+        _assertHoldsNoRoles(deploymentPayload, _accessControlled(), _roles(), _agents());
     }
 
 }
@@ -332,7 +178,7 @@ contract ArbitrumSparkSpUSDTPayloadTest_AdministeredAgents is ArbitrumSparkSpUSD
         address[] memory revokers = new address[](1);
         revokers[0] = Arbitrum.SPARK_LOW_THRESHOLD_MULTISIG;
 
-        _assertAgent(plannerAgent, actors, revokers, Arbitrum.SPARK_MEDIUM_THRESHOLD_MULTISIG);
+        _assertAgent(plannerAgent, Arbitrum.SPARK_EXECUTOR, actors, revokers, Arbitrum.SPARK_MEDIUM_THRESHOLD_MULTISIG);
     }
 
     function test_sparkAgent_roles() external view {
@@ -343,26 +189,11 @@ contract ArbitrumSparkSpUSDTPayloadTest_AdministeredAgents is ArbitrumSparkSpUSD
         revokers[0] = Arbitrum.SPARK_LOW_THRESHOLD_MULTISIG;
         revokers[1] = Arbitrum.SOTER_REVOKER_MULTISIG;
 
-        _assertAgent(sparkAgent, actors, revokers, Arbitrum.SOTER_GRANTOR_MULTISIG);
+        _assertAgent(sparkAgent, Arbitrum.SPARK_EXECUTOR, actors, revokers, Arbitrum.SOTER_GRANTOR_MULTISIG);
     }
 
     function test_agents_onlySparkExecutorAdministers() external {
-        address[2] memory agents = _agents();
-
-        address account = makeAddr("account");
-
-        for (uint256 i; i < agents.length; ++i) {
-            IAdministeredAgentLike agent = IAdministeredAgentLike(agents[i]);
-
-            vm.prank(user);
-            vm.expectRevert(IAdministeredAgentLike.NotGrantor.selector);
-            agent.addActor(account);
-
-            vm.prank(Arbitrum.SPARK_EXECUTOR);
-            agent.addActor(account);
-
-            assertEq(agent.getIsActor(account), true);
-        }
+        _assertAgentsOnlyAdministeredBy(_agents(), Arbitrum.SPARK_EXECUTOR);
     }
 
 }
@@ -370,7 +201,7 @@ contract ArbitrumSparkSpUSDTPayloadTest_AdministeredAgents is ArbitrumSparkSpUSD
 contract ArbitrumSparkSpUSDTPayloadTest_SpUSDTPAU is ArbitrumSparkSpUSDTPayloadTestBase {
 
     function test_spUSDTPAU_wiring() external view {
-        _assertWiring(spUSDTPAU_controller, spUSDTPAU_accessControls, spUSDTPAU_almProxy, spUSDTPAU_rateLimits);
+        _assertWiring(spUSDTPAU_controller, spUSDTPAU_accessControls, spUSDTPAU_almProxy, spUSDTPAU_rateLimits, PAU_BEACON);
     }
 
     function test_spUSDTPAU_roles() external view {
@@ -383,14 +214,14 @@ contract ArbitrumSparkSpUSDTPayloadTest_SpUSDTPAU is ArbitrumSparkSpUSDTPayloadT
         _assertOnlyMember(spUSDTPAU_rateLimits, DEFAULT_ADMIN_ROLE, Arbitrum.SPARK_EXECUTOR);
         _assertOnlyMember(spUSDTPAU_rateLimits, CONTROLLER_ROLE,    spUSDTPAU_controller);
 
-        assertEq(IAccessControls(spUSDTPAU_accessControls).getRoleAdmin(DEFAULT_ADMIN_ROLE), DEFAULT_ADMIN_ROLE);
-        assertEq(IAccessControls(spUSDTPAU_accessControls).getRoleAdmin(ALLOCATOR_ROLE),     DEFAULT_ADMIN_ROLE);
+        _assertRoleAdmin(spUSDTPAU_accessControls, DEFAULT_ADMIN_ROLE, DEFAULT_ADMIN_ROLE);
+        _assertRoleAdmin(spUSDTPAU_accessControls, ALLOCATOR_ROLE,     DEFAULT_ADMIN_ROLE);
 
-        assertEq(IAccessControls(spUSDTPAU_almProxy).getRoleAdmin(DEFAULT_ADMIN_ROLE), DEFAULT_ADMIN_ROLE);
-        assertEq(IAccessControls(spUSDTPAU_almProxy).getRoleAdmin(CONTROLLER_ROLE),    DEFAULT_ADMIN_ROLE);
+        _assertRoleAdmin(spUSDTPAU_almProxy, DEFAULT_ADMIN_ROLE, DEFAULT_ADMIN_ROLE);
+        _assertRoleAdmin(spUSDTPAU_almProxy, CONTROLLER_ROLE,    DEFAULT_ADMIN_ROLE);
 
-        assertEq(IAccessControls(spUSDTPAU_rateLimits).getRoleAdmin(DEFAULT_ADMIN_ROLE), DEFAULT_ADMIN_ROLE);
-        assertEq(IAccessControls(spUSDTPAU_rateLimits).getRoleAdmin(CONTROLLER_ROLE),    DEFAULT_ADMIN_ROLE);
+        _assertRoleAdmin(spUSDTPAU_rateLimits, DEFAULT_ADMIN_ROLE, DEFAULT_ADMIN_ROLE);
+        _assertRoleAdmin(spUSDTPAU_rateLimits, CONTROLLER_ROLE,    DEFAULT_ADMIN_ROLE);
     }
 
     function test_spUSDTPAU_integrations() external view {
@@ -399,7 +230,7 @@ contract ArbitrumSparkSpUSDTPayloadTest_SpUSDTPAU is ArbitrumSparkSpUSDTPayloadT
         ids[1] = "SPARK_VAULT_FACET";
         ids[2] = "TRANSFER_ASSET_FACET";
 
-        _assertIntegrations(spUSDTPAU_controller, ids);
+        _assertControllerMatchesBeacon(spUSDTPAU_controller, PAU_BEACON, ids);
     }
 
     function test_spUSDTPAU_rateLimits() external view {
@@ -608,13 +439,14 @@ contract ArbitrumSparkSpUSDTPayloadTest_E2E is ArbitrumSparkSpUSDTPayloadTestBas
     function _callThroughPlannerAgent(bytes memory controllerCall, uint256 value)
         internal returns (bytes memory)
     {
-        bytes memory agentCall = abi.encodeCall(IAdministeredAgentLike.call, (spUSDTPAU_controller, controllerCall));
-
-        vm.prank(Arbitrum.PLANNER_WALLET);
-        bytes memory result = IAdministeredAgentLike(plannerAgent).call{ value: value }(sparkAgent, agentCall);
-
-        // The planner agent returns the spark agent's return data, which wraps the Controller's.
-        return abi.decode(result, (bytes));
+        return _callThroughAgents(
+            Arbitrum.PLANNER_WALLET,
+            plannerAgent,
+            sparkAgent,
+            spUSDTPAU_controller,
+            controllerCall,
+            value
+        );
     }
 
 }
