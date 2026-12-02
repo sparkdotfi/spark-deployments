@@ -85,31 +85,8 @@ contract ArbitrumSparkBeaconPayloadTest_Beacon is ArbitrumSparkBeaconPayloadTest
         assertEq(IBeacon(beacon).hasRole(DEFAULT_ADMIN_ROLE, deploymentPayload), false);
     }
 
-    function test_beacon_integrations() external {
-        IEnumerableIntegrations.Integration[] memory expected = _expectedIntegrations();
-        IEnumerableIntegrations.Integration[] memory actual   = IBeacon(beacon).integrations();
-
-        assertEq(actual.length, expected.length);
-
-        for (uint256 i; i < expected.length; ++i) {
-            assertEq(actual[i].id,                  expected[i].id);
-            assertEq(actual[i].config.facet,        expected[i].config.facet);
-            assertEq(actual[i].config.wires.length, expected[i].config.wires.length);
-
-            _assertIntegrationWired(beacon, expected[i]);
-
-            address facet = actual[i].config.facet;
-
-            // Every wired delegate selector must be implemented by the facet it dispatches to.
-            for (uint256 j; j < actual[i].config.wires.length; ++j) {
-                bytes4 delegateSelector = actual[i].config.wires[j].delegateSelector;
-
-                assertTrue(
-                    _hasSelector(facet, delegateSelector, Arbitrum.PAU_ACCESS_CONTROLS),
-                    string.concat(vm.toString(facet), ": missing delegate selector ", vm.toString(abi.encodePacked(delegateSelector)))
-                );
-            }
-        }
+    function test_beacon_configuration() external {
+        _assertBeaconConfiguration(beacon, Arbitrum.PAU_ACCESS_CONTROLS, _expectedIntegrations());
     }
 
 }

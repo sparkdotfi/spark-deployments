@@ -268,8 +268,8 @@ contract EthereumSparkSpUSDTPayloadTest_AdministeredAgents is EthereumSparkSpUSD
 
 contract EthereumSparkSpUSDTPayloadTest_SLLPAU is EthereumSparkSpUSDTPayloadTestBase {
 
-    function test_sllPAU_wiring() external view {
-        _assertWiring(sllPAU_controller, sllPAU_accessControls, Ethereum.ALM_PROXY, sllPAU_rateLimits, SKY_BEACON);
+    function test_sllPAU_initialization() external view {
+        _assertControllerInitialization(sllPAU_controller, sllPAU_accessControls, Ethereum.ALM_PROXY, sllPAU_rateLimits, SKY_BEACON);
     }
 
     function test_sllPAU_roles() external view {
@@ -311,8 +311,8 @@ contract EthereumSparkSpUSDTPayloadTest_SLLPAU is EthereumSparkSpUSDTPayloadTest
 
 contract EthereumSparkSpUSDTPayloadTest_SpUSDTPAU is EthereumSparkSpUSDTPayloadTestBase {
 
-    function test_spUSDTPAU_wiring() external view {
-        _assertWiring(spUSDTPAU_controller, spUSDTPAU_accessControls, spUSDTPAU_almProxy, spUSDTPAU_rateLimits, SPARK_BEACON);
+    function test_spUSDTPAU_initialization() external view {
+        _assertControllerInitialization(spUSDTPAU_controller, spUSDTPAU_accessControls, spUSDTPAU_almProxy, spUSDTPAU_rateLimits, SPARK_BEACON);
     }
 
     function test_spUSDTPAU_roles() external view {
