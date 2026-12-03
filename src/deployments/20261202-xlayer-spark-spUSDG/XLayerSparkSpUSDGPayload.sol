@@ -16,6 +16,8 @@ import { IAccessControls } from "../../../lib/diamond-pau/src/interfaces/IAccess
 import { ISparkVaultController }    from "../../../lib/diamond-pau/src/facets/spark-vault/ISparkVaultController.sol";
 import { ITransferAssetController } from "../../../lib/diamond-pau/src/facets/transfer-asset/ITransferAssetController.sol";
 
+import { PayloadBase } from "../../PayloadBase.sol";
+
 import { ISparkVaultLike } from "../../interfaces/ISparkVaultLike.sol";
 
 interface IERC20 {
@@ -37,7 +39,7 @@ interface ISPUSDGPAUController is IController, ISparkVaultController, ITransferA
  * @dev    The seed is deposited from USDG held by this contract, so the deployer must transfer
  *         `SEED_AMOUNT` USDG to the payload's deterministic address before deploying it.
  */
-contract XLayerSparkSpUSDGPayload {
+contract XLayerSparkSpUSDGPayload is PayloadBase {
 
     /**********************************************************************************************/
     /*** Constants                                                                              ***/
@@ -47,8 +49,7 @@ contract XLayerSparkSpUSDGPayload {
 
     // Roles
 
-    bytes32 internal constant DEFAULT_ADMIN_ROLE = 0x00;
-    bytes32 internal constant ALLOCATOR_ROLE     = keccak256("ALLOCATOR_ROLE");
+    bytes32 internal constant ALLOCATOR_ROLE = keccak256("ALLOCATOR_ROLE");
 
     // spUSDG PAU Configuration
 
@@ -114,10 +115,10 @@ contract XLayerSparkSpUSDGPayload {
 
         // Step 5: Hand admin rights over to the Spark Executor and revoke the payload's admin role
 
-        _handoff(_report.spUSDGPAU_accessControls, XLayer.SPARK_EXECUTOR);
-        _handoff(_report.spUSDGPAU_almProxy,       XLayer.SPARK_EXECUTOR);
-        _handoff(_report.spUSDGPAU_rateLimits,     XLayer.SPARK_EXECUTOR);
-        _handoff(_report.spUSDG,                   XLayer.SPARK_EXECUTOR);
+        _transferAdminRole(_report.spUSDGPAU_accessControls, XLayer.SPARK_EXECUTOR);
+        _transferAdminRole(_report.spUSDGPAU_almProxy,       XLayer.SPARK_EXECUTOR);
+        _transferAdminRole(_report.spUSDGPAU_rateLimits,     XLayer.SPARK_EXECUTOR);
+        _transferAdminRole(_report.spUSDG,                   XLayer.SPARK_EXECUTOR);
     }
 
     function report() external view returns (Report memory) {
@@ -173,17 +174,6 @@ contract XLayerSparkSpUSDGPayload {
         uint256 shares = ISparkVaultLike(_report.spUSDG).deposit(SEED_AMOUNT, SEED_RECEIVER);
 
         require(shares == SEED_AMOUNT, "XLayerSparkSpUSDGPayload/seed-shares-mismatch");
-    }
-
-    function _handoff(address target_, address admin_) internal {
-        IAccessControls target = IAccessControls(target_);
-
-        target.grantRole(DEFAULT_ADMIN_ROLE,  admin_);
-        target.revokeRole(DEFAULT_ADMIN_ROLE, address(this));
-
-        require(target.getRoleMemberCount(DEFAULT_ADMIN_ROLE)     == 1,     "default-admin-role-incorrect-count");
-        require(target.hasRole(DEFAULT_ADMIN_ROLE, admin_)        == true,  "admin-not-set");
-        require(target.hasRole(DEFAULT_ADMIN_ROLE, address(this)) == false, "payload-still-admin");
     }
 
 }
