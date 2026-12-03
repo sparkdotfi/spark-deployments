@@ -52,7 +52,6 @@ abstract contract XLayerSparkSpUSDGPayloadTestBase is DeploymentTestBase {
 
     address internal constant SEED_RECEIVER = address(1);
 
-    address internal agent;
     address internal spUSDG;
 
     address internal spUSDGPAU_accessControls;
@@ -67,7 +66,6 @@ abstract contract XLayerSparkSpUSDGPayloadTestBase is DeploymentTestBase {
 
         XLayerSparkSpUSDGPayload.Report memory report = XLayerSparkSpUSDGPayload(deploymentPayload).report();
 
-        agent  = report.agent;
         spUSDG = report.spUSDG;
 
         spUSDGPAU_accessControls = report.spUSDGPAU_accessControls;
@@ -75,22 +73,20 @@ abstract contract XLayerSparkSpUSDGPayloadTestBase is DeploymentTestBase {
         spUSDGPAU_controller     = report.spUSDGPAU_controller;
         spUSDGPAU_rateLimits     = report.spUSDGPAU_rateLimits;
 
-        vm.label(deploymentPayload,                       "deploymentPayload");
-        vm.label(agent,                                   "agent");
-        vm.label(spUSDG,                                  "spUSDG");
-        vm.label(spUSDGPAU_accessControls,                "spUSDGPAU.accessControls");
-        vm.label(spUSDGPAU_almProxy,                      "spUSDGPAU.almProxy");
-        vm.label(spUSDGPAU_controller,                    "spUSDGPAU.controller");
-        vm.label(spUSDGPAU_rateLimits,                    "spUSDGPAU.rateLimits");
-        vm.label(XLayer.SPARK_EXECUTOR,                   "sparkExecutor");
-        vm.label(XLayer.SPARK_PAU_FACTORY,                "pauFactory");
-        vm.label(XLayer.SPARK_ADMINISTERED_AGENT_FACTORY, "agentFactory");
-        vm.label(XLayer.ALM_RELAYER_MULTISIG,             "almRelayerMultisig");
-        vm.label(XLayer.PAU_GRANTOR_MULTISIG,             "pauGrantorMultisig");
-        vm.label(XLayer.ALM_FREEZER_MULTISIG,             "almFreezerMultisig");
-        vm.label(PAU_BEACON,                              "beacon");
-        vm.label(SPUSDC,                                  "spUSDC");
-        vm.label(USDG,                                    "usdg");
+        vm.label(deploymentPayload,           "deploymentPayload");
+        vm.label(spUSDG,                      "spUSDG");
+        vm.label(spUSDGPAU_accessControls,    "spUSDGPAU.accessControls");
+        vm.label(spUSDGPAU_almProxy,          "spUSDGPAU.almProxy");
+        vm.label(spUSDGPAU_controller,        "spUSDGPAU.controller");
+        vm.label(spUSDGPAU_rateLimits,        "spUSDGPAU.rateLimits");
+        vm.label(XLayer.SPARK_EXECUTOR,       "sparkExecutor");
+        vm.label(XLayer.SPARK_PAU_FACTORY,    "pauFactory");
+        vm.label(XLayer.ALM_RELAYER_MULTISIG, "almRelayerMultisig");
+        vm.label(XLayer.PAU_GRANTOR_MULTISIG, "pauGrantorMultisig");
+        vm.label(XLayer.ALM_FREEZER_MULTISIG, "almFreezerMultisig");
+        vm.label(PAU_BEACON,                  "beacon");
+        vm.label(SPUSDC,                      "spUSDC");
+        vm.label(USDG,                        "usdg");
     }
 
     function _getBlock() internal pure returns (uint256) {
@@ -114,20 +110,20 @@ abstract contract XLayerSparkSpUSDGPayloadTestBase is DeploymentTestBase {
     }
 
     function _deployedContracts() internal view returns (address[] memory deployed) {
-        deployed = new address[](6);
+        deployed = new address[](5);
 
-        deployed[0] = agent;
-        deployed[1] = spUSDG;
-        deployed[2] = spUSDGPAU_accessControls;
-        deployed[3] = spUSDGPAU_almProxy;
-        deployed[4] = spUSDGPAU_controller;
-        deployed[5] = spUSDGPAU_rateLimits;
+        deployed[0] = spUSDG;
+        deployed[1] = spUSDGPAU_accessControls;
+        deployed[2] = spUSDGPAU_almProxy;
+        deployed[3] = spUSDGPAU_controller;
+        deployed[4] = spUSDGPAU_rateLimits;
     }
 
-    function _agents() internal view returns (address[] memory agents) {
+    // The pre-existing agent the payload grants roles to.
+    function _agents() internal pure returns (address[] memory agents) {
         agents = new address[](1);
 
-        agents[0] = agent;
+        agents[0] = XLayer.SPUSDC_PAU_ADMINISTERED_AGENT;
     }
 
     // Role based access controlled contracts deployed by the deploymentPayload.
@@ -158,10 +154,11 @@ abstract contract XLayerSparkSpUSDGPayloadTestBase is DeploymentTestBase {
         return ITransferAssetController(spUSDGPAU_controller).transferAsset_getTransferRateLimitKey(USDG, spUSDG);
     }
 
-    // Calls `target` as the ALM Relayer Multisig through the agent and returns the target's return data.
+    // Calls `target` as the ALM Relayer Multisig through the spUSDC PAU agent and returns the
+    // target's return data.
     function _callThroughAgent(address target, bytes memory data) internal returns (bytes memory) {
         vm.prank(XLayer.ALM_RELAYER_MULTISIG);
-        return IAdministeredAgentLike(agent).call(target, data);
+        return IAdministeredAgentLike(XLayer.SPUSDC_PAU_ADMINISTERED_AGENT).call(target, data);
     }
 
 }
@@ -192,8 +189,6 @@ contract XLayerSparkSpUSDGPayloadTest_Payload is XLayerSparkSpUSDGPayloadTestBas
         assertEq(pauFactory.isController(spUSDGPAU_controller),         true);
         assertEq(pauFactory.isRateLimits(spUSDGPAU_rateLimits),         true);
 
-        _assertAgentFactoryInstances(XLayer.SPARK_ADMINISTERED_AGENT_FACTORY, _agents());
-
         // spUSDG is a proxy to the same implementation as spUSDC.
         assertEq(vm.load(spUSDG, IMPLEMENTATION_SLOT), bytes32(uint256(uint160(XLayer.SPARK_VAULT_V2_IMPL))));
         assertEq(vm.load(spUSDG, IMPLEMENTATION_SLOT), vm.load(SPUSDC, IMPLEMENTATION_SLOT));
@@ -210,53 +205,56 @@ contract XLayerSparkSpUSDGPayloadTest_Payload is XLayerSparkSpUSDGPayloadTestBas
 
 }
 
-contract XLayerSparkSpUSDGPayloadTest_AdministeredAgent is XLayerSparkSpUSDGPayloadTestBase {
+contract XLayerSparkSpUSDGPayloadTest_SpUSDCPAUAgent is XLayerSparkSpUSDGPayloadTestBase {
 
-    function test_agent_roles() external view {
-        address[] memory actors = new address[](1);
+    // The payload does not touch the agent itself: these are the actors that operate the spUSDG PAU.
+    function test_spUSDCPAUAgent_roles() external view {
+        address[] memory actors = new address[](2);
         actors[0] = XLayer.ALM_RELAYER_MULTISIG;
+        actors[1] = XLayer.PLANNER_WALLET;
 
         address[] memory revokers = new address[](1);
         revokers[0] = XLayer.ALM_FREEZER_MULTISIG;
 
-        _assertAgent(agent, XLayer.SPARK_EXECUTOR, actors, revokers, XLayer.PAU_GRANTOR_MULTISIG);
+        _assertAgent(XLayer.SPUSDC_PAU_ADMINISTERED_AGENT, XLayer.SPARK_EXECUTOR, actors, revokers, XLayer.PAU_GRANTOR_MULTISIG);
     }
 
-    // The Spark Executor and the same operational Safes hold the roles on the spUSDC PAU agent.
-    function test_agent_matchesSpUSDCPAUAgent() external view {
-        IAdministeredAgentLike spUSDCAgent = IAdministeredAgentLike(XLayer.SPUSDC_PAU_ADMINISTERED_AGENT);
+    // The agent is the sole allocator of both PAUs and the sole setter of both vaults.
+    function test_spUSDCPAUAgent_operatesBothPAUs() external view {
+        _assertOnlyMember(XLayer.SPUSDC_PAU_ACCESS_CONTROLS, ALLOCATOR_ROLE, XLayer.SPUSDC_PAU_ADMINISTERED_AGENT);
+        _assertOnlyMember(spUSDGPAU_accessControls,          ALLOCATOR_ROLE, XLayer.SPUSDC_PAU_ADMINISTERED_AGENT);
 
-        assertEq(spUSDCAgent.getIsAdmin(XLayer.SPARK_EXECUTOR),         true);
-        assertEq(spUSDCAgent.getIsActor(XLayer.ALM_RELAYER_MULTISIG),   true);
-        assertEq(spUSDCAgent.getIsGrantor(XLayer.PAU_GRANTOR_MULTISIG), true);
-        assertEq(spUSDCAgent.getIsRevoker(XLayer.ALM_FREEZER_MULTISIG), true);
+        _assertOnlyMember(SPUSDC, SETTER_ROLE, XLayer.SPUSDC_PAU_ADMINISTERED_AGENT);
+        _assertOnlyMember(spUSDG, SETTER_ROLE, XLayer.SPUSDC_PAU_ADMINISTERED_AGENT);
     }
 
-    function test_agent_onlySparkExecutorAdministers() external {
+    function test_spUSDCPAUAgent_onlySparkExecutorAdministers() external {
         _assertAgentsOnlyAdministeredBy(_agents(), XLayer.SPARK_EXECUTOR);
     }
 
-    function test_agent_grantorAddsAndFreezerRemovesActors() external {
-        IAdministeredAgentLike agent_ = IAdministeredAgentLike(agent);
+    // Emergency action 1: the freezer removes the relayer, which can then no longer reach the spUSDG PAU.
+    function test_spUSDCPAUAgent_grantorAddsAndFreezerRemovesActors() external {
+        IAdministeredAgentLike agent = IAdministeredAgentLike(XLayer.SPUSDC_PAU_ADMINISTERED_AGENT);
 
         address account = makeAddr("account");
 
         vm.prank(XLayer.PAU_GRANTOR_MULTISIG);
-        agent_.addActor(account);
+        agent.addActor(account);
 
-        assertEq(agent_.actorCount(),        2);
-        assertEq(agent_.getIsActor(account), true);
+        assertEq(agent.actorCount(),        3);
+        assertEq(agent.getIsActor(account), true);
 
         vm.startPrank(XLayer.ALM_FREEZER_MULTISIG);
-        agent_.removeActor(account);
-        agent_.removeActor(XLayer.ALM_RELAYER_MULTISIG);
+        agent.removeActor(account);
+        agent.removeActor(XLayer.ALM_RELAYER_MULTISIG);
         vm.stopPrank();
 
-        assertEq(agent_.actorCount(), 0);
+        assertEq(agent.actorCount(),                             1);
+        assertEq(agent.getIsActor(XLayer.ALM_RELAYER_MULTISIG), false);
 
         vm.prank(XLayer.ALM_RELAYER_MULTISIG);
         vm.expectRevert(IAdministeredAgentLike.NotActor.selector);
-        agent_.call(spUSDGPAU_controller, abi.encodeCall(ISparkVaultController.sparkVault_take, (spUSDG, 1)));
+        agent.call(spUSDGPAU_controller, abi.encodeCall(ISparkVaultController.sparkVault_take, (spUSDG, 1)));
     }
 
 }
@@ -269,7 +267,7 @@ contract XLayerSparkSpUSDGPayloadTest_SpUSDGPAU is XLayerSparkSpUSDGPayloadTestB
 
     function test_spUSDGPAU_roles() external view {
         _assertOnlyMember(spUSDGPAU_accessControls, DEFAULT_ADMIN_ROLE, XLayer.SPARK_EXECUTOR);
-        _assertOnlyMember(spUSDGPAU_accessControls, ALLOCATOR_ROLE,     agent);
+        _assertOnlyMember(spUSDGPAU_accessControls, ALLOCATOR_ROLE,     XLayer.SPUSDC_PAU_ADMINISTERED_AGENT);
 
         _assertOnlyMember(spUSDGPAU_almProxy, DEFAULT_ADMIN_ROLE, XLayer.SPARK_EXECUTOR);
         _assertOnlyMember(spUSDGPAU_almProxy, CONTROLLER_ROLE,    spUSDGPAU_controller);
@@ -327,7 +325,7 @@ contract XLayerSparkSpUSDGPayloadTest_SpUSDG is XLayerSparkSpUSDGPayloadTestBase
     function test_spUSDG_roles() external view {
         _assertOnlyMember(spUSDG, DEFAULT_ADMIN_ROLE, XLayer.SPARK_EXECUTOR);
         _assertOnlyMember(spUSDG, TAKER_ROLE,         spUSDGPAU_almProxy);
-        _assertOnlyMember(spUSDG, SETTER_ROLE,        agent);
+        _assertOnlyMember(spUSDG, SETTER_ROLE,        XLayer.SPUSDC_PAU_ADMINISTERED_AGENT);
 
         _assertRoleAdmin(spUSDG, DEFAULT_ADMIN_ROLE);
         _assertRoleAdmin(spUSDG, TAKER_ROLE);
@@ -355,7 +353,7 @@ contract XLayerSparkSpUSDGPayloadTest_SpUSDG is XLayerSparkSpUSDGPayloadTestBase
 
         assertEq(vault.balanceOf(SEED_RECEIVER), spUSDC.balanceOf(SEED_RECEIVER));
 
-        // spUSDC: taker is its PAU's ALMProxy, setter is its PAU's agent, admin is the Spark Executor.
+        // spUSDC: taker is its PAU's ALMProxy, setter is the shared agent, admin is the Spark Executor.
         _assertOnlyMember(SPUSDC, DEFAULT_ADMIN_ROLE, XLayer.SPARK_EXECUTOR);
         _assertOnlyMember(SPUSDC, TAKER_ROLE,         XLayer.SPUSDC_PAU_ALM_PROXY);
         _assertOnlyMember(SPUSDC, SETTER_ROLE,        XLayer.SPUSDC_PAU_ADMINISTERED_AGENT);
@@ -423,11 +421,11 @@ contract XLayerSparkSpUSDGPayloadTest_E2E is XLayerSparkSpUSDGPayloadTestBase {
 
         vm.prank(XLayer.ALM_RELAYER_MULTISIG);
         vm.expectRevert("SparkVault/vsr-too-high");
-        IAdministeredAgentLike(agent).call(spUSDG, abi.encodeCall(ISparkVaultLike.setVsr, (MAX_VSR + 1)));
+        IAdministeredAgentLike(XLayer.SPUSDC_PAU_ADMINISTERED_AGENT).call(spUSDG, abi.encodeCall(ISparkVaultLike.setVsr, (MAX_VSR + 1)));
 
         vm.prank(XLayer.ALM_RELAYER_MULTISIG);
         vm.expectRevert("SparkVault/vsr-too-low");
-        IAdministeredAgentLike(agent).call(spUSDG, abi.encodeCall(ISparkVaultLike.setVsr, (MIN_VSR - 1)));
+        IAdministeredAgentLike(XLayer.SPUSDC_PAU_ADMINISTERED_AGENT).call(spUSDG, abi.encodeCall(ISparkVaultLike.setVsr, (MIN_VSR - 1)));
 
         // Emergency action 2: an actor stops VSR accrual at once.
         _callThroughAgent(spUSDG, abi.encodeCall(ISparkVaultLike.setVsr, (RAY)));
@@ -436,8 +434,8 @@ contract XLayerSparkSpUSDGPayloadTest_E2E is XLayerSparkSpUSDGPayloadTestBase {
 
         // The agent cannot change the bounds or the cap.
         vm.prank(XLayer.ALM_RELAYER_MULTISIG);
-        vm.expectRevert(abi.encodeWithSelector(IAccessControl.AccessControlUnauthorizedAccount.selector, agent, DEFAULT_ADMIN_ROLE));
-        IAdministeredAgentLike(agent).call(spUSDG, abi.encodeCall(ISparkVaultLike.setDepositCap, (0)));
+        vm.expectRevert(abi.encodeWithSelector(IAccessControl.AccessControlUnauthorizedAccount.selector, XLayer.SPUSDC_PAU_ADMINISTERED_AGENT, DEFAULT_ADMIN_ROLE));
+        IAdministeredAgentLike(XLayer.SPUSDC_PAU_ADMINISTERED_AGENT).call(spUSDG, abi.encodeCall(ISparkVaultLike.setDepositCap, (0)));
     }
 
     // Post-check 4: deposit 10 USDG, then redeem it, both at the 1:1 initial rate.

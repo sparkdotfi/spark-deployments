@@ -14,9 +14,7 @@ import { IAccessControls } from "../../../lib/diamond-pau/src/interfaces/IAccess
 import { ISparkVaultController }    from "../../../lib/diamond-pau/src/facets/spark-vault/ISparkVaultController.sol";
 import { ITransferAssetController } from "../../../lib/diamond-pau/src/facets/transfer-asset/ITransferAssetController.sol";
 
-import { IAdministeredAgentLike }        from "../../interfaces/IAdministeredAgentLike.sol";
-import { IAdministeredAgentFactoryLike } from "../../interfaces/IAdministeredAgentFactoryLike.sol";
-import { ISparkVaultLike }               from "../../interfaces/ISparkVaultLike.sol";
+import { ISparkVaultLike } from "../../interfaces/ISparkVaultLike.sol";
 
 interface IERC20 {
 
@@ -30,10 +28,10 @@ interface ISPUSDGPAUController is IController, ISparkVaultController, ITransferA
 
 /**
  * @title  XLayerSparkSpUSDGPayload
- * @notice One-shot deployment payload for X Layer. In its constructor it deploys the spUSDG PAU
- *         AdministeredAgent and the segregated spUSDG PAU, deploys spUSDG, configures their roles,
- *         facets, parameters and rate limits, seeds spUSDG with 1 USDG, then hands all admin
- *         rights to the Spark Executor and revokes its own.
+ * @notice One-shot deployment payload for X Layer. In its constructor it deploys the
+ *         segregated spUSDG PAU, deploys spUSDG, configures their roles, facets, parameters
+ *         and rate limits, seeds spUSDG with 1 USDG, then hands all admin rights to the
+ *         Spark Executor and revokes its own.
  * @dev    The seed is deposited from USDG held by this contract, so the deployer must transfer
  *         `SEED_AMOUNT` USDG to the payload's deterministic address before deploying it.
  */
@@ -49,8 +47,6 @@ contract XLayerSparkSpUSDGPayload {
 
     bytes32 internal constant DEFAULT_ADMIN_ROLE = 0x00;
     bytes32 internal constant ALLOCATOR_ROLE     = keccak256("ALLOCATOR_ROLE");
-
-    bytes32 internal constant SPUSDG_ADMINISTERED_AGENT_SALT = keccak256("spark.xlayer.spUSDGAdministeredAgent");
 
     // spUSDG PAU Configuration
 
@@ -72,7 +68,6 @@ contract XLayerSparkSpUSDGPayload {
     /**********************************************************************************************/
 
     struct Report {
-        address agent;
         address spUSDG;
         address spUSDGPAU_accessControls;
         address spUSDGPAU_almProxy;
@@ -89,14 +84,7 @@ contract XLayerSparkSpUSDGPayload {
     constructor() {
         require(block.chainid == XLAYER, "XLayerSparkSpUSDGPayload/invalid-chain-id");
 
-        // Step 1: Deploy the AdministeredAgent with the payload as temporary admin
-
-        _report.agent = IAdministeredAgentFactoryLike(XLayer.SPARK_ADMINISTERED_AGENT_FACTORY).deploy(
-            address(this),
-            SPUSDG_ADMINISTERED_AGENT_SALT
-        );
-
-        // Step 2: Deploy the spUSDG PAU with the payload as temporary admin
+        // Step 1: Deploy the spUSDG PAU with the payload as temporary admin
 
         IPAUFactory pauFactory = IPAUFactory(XLayer.SPARK_PAU_FACTORY);
 
@@ -105,30 +93,24 @@ contract XLayerSparkSpUSDGPayload {
         _report.spUSDGPAU_almProxy       = IController(_report.spUSDGPAU_controller).proxy();
         _report.spUSDGPAU_rateLimits     = IController(_report.spUSDGPAU_controller).rateLimits();
 
-        // Step 3: Deploy spUSDG with the payload as temporary admin
+        // Step 2: Deploy spUSDG with the payload as temporary admin
 
         _report.spUSDG = address(new ERC1967Proxy(
             XLayer.SPARK_VAULT_V2_IMPL,
             abi.encodeCall(ISparkVaultLike.initialize, (XLayer.USDG, SPUSDG_NAME, SPUSDG_SYMBOL, address(this)))
         ));
 
-        // Step 4: Configure the AdministeredAgent
-
-        _configureAdministeredAgent();
-
-        // Step 5: Configure the spUSDG PAU and spUSDG
+        // Step 3: Configure the spUSDG PAU and spUSDG
 
         _configureSpUSDGPAU();
 
         _configureSpUSDG();
 
-        // Step 6: Seed spUSDG
+        // Step 4: Seed spUSDG
 
         _seedSpUSDG();
 
-        // Step 7: Hand admin rights over to the Spark Executor and revoke the payload's admin role
-
-        _handoffAdministeredAgent();
+        // Step 5: Hand admin rights over to the Spark Executor and revoke the payload's admin role
 
         _handoff(_report.spUSDGPAU_accessControls, XLayer.SPARK_EXECUTOR);
         _handoff(_report.spUSDGPAU_almProxy,       XLayer.SPARK_EXECUTOR);
@@ -144,15 +126,6 @@ contract XLayerSparkSpUSDGPayload {
     /*** Configuration helpers                                                                  ***/
     /**********************************************************************************************/
 
-    function _configureAdministeredAgent() internal {
-        IAdministeredAgentLike agent = IAdministeredAgentLike(_report.agent);
-
-        agent.addAdmin(XLayer.SPARK_EXECUTOR);
-        agent.addActor(XLayer.ALM_RELAYER_MULTISIG);
-        agent.addGrantor(XLayer.PAU_GRANTOR_MULTISIG);
-        agent.addRevoker(XLayer.ALM_FREEZER_MULTISIG);
-    }
-
     function _configureSpUSDGPAU() internal {
         IAccessControls      accessControls = IAccessControls(_report.spUSDGPAU_accessControls);
         IALMProxy            almProxy       = IALMProxy(_report.spUSDGPAU_almProxy);
@@ -163,7 +136,7 @@ contract XLayerSparkSpUSDGPayload {
 
         almProxy.grantRole(almProxy.CONTROLLER(),     _report.spUSDGPAU_controller);
         rateLimits.grantRole(rateLimits.CONTROLLER(), _report.spUSDGPAU_controller);
-        accessControls.grantRole(ALLOCATOR_ROLE,      _report.agent);
+        accessControls.grantRole(ALLOCATOR_ROLE,      XLayer.SPUSDC_PAU_ADMINISTERED_AGENT);
 
         // Onboarding facets
 
@@ -187,7 +160,7 @@ contract XLayerSparkSpUSDGPayload {
         spUSDG.setDepositCap(DEPOSIT_CAP);
 
         spUSDG.grantRole(spUSDG.TAKER_ROLE(),  _report.spUSDGPAU_almProxy);
-        spUSDG.grantRole(spUSDG.SETTER_ROLE(), _report.agent);
+        spUSDG.grantRole(spUSDG.SETTER_ROLE(), XLayer.SPUSDC_PAU_ADMINISTERED_AGENT);
     }
 
     function _seedSpUSDG() internal {
@@ -198,15 +171,6 @@ contract XLayerSparkSpUSDGPayload {
         uint256 shares = ISparkVaultLike(_report.spUSDG).deposit(SEED_AMOUNT, SEED_RECEIVER);
 
         require(shares == SEED_AMOUNT, "XLayerSparkSpUSDGPayload/seed-shares-mismatch");
-    }
-
-    function _handoffAdministeredAgent() internal {
-        IAdministeredAgentLike agent = IAdministeredAgentLike(_report.agent);
-
-        agent.removeAdmin(address(this));
-
-        require(agent.adminCount() == 1,                     "agent-admin-count-not-one");
-        require(agent.getAdmin(0)  == XLayer.SPARK_EXECUTOR, "agent-admin-not-spark-executor");
     }
 
     function _handoff(address target_, address admin_) internal {
