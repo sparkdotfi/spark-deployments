@@ -3,6 +3,8 @@ pragma solidity ^0.8.34;
 
 interface ISparkVaultLike {
 
+    function SETTER_ROLE() external view returns (bytes32);
+
     function TAKER_ROLE() external view returns (bytes32);
 
     function asset() external view returns (address);
@@ -21,6 +23,8 @@ interface ISparkVaultLike {
 
     function grantRole(bytes32 role, address account) external;
 
+    function initialize(address asset, string memory name, string memory symbol, address admin) external;
+
     function hasRole(bytes32 role, address account) external view returns (bool);
 
     function maxVsr() external view returns (uint256);
@@ -36,6 +40,8 @@ interface ISparkVaultLike {
     function setDepositCap(uint256 newCap) external;
 
     function setVsr(uint256 newVsr) external;
+
+    function setVsrBounds(uint256 minVsr, uint256 maxVsr) external;
 
     function symbol() external view returns (string memory);
 

@@ -14,53 +14,15 @@ import { IAccessControls } from "../../../lib/diamond-pau/src/interfaces/IAccess
 import { ISparkVaultController }    from "../../../lib/diamond-pau/src/facets/spark-vault/ISparkVaultController.sol";
 import { ITransferAssetController } from "../../../lib/diamond-pau/src/facets/transfer-asset/ITransferAssetController.sol";
 
-interface IAdministeredAgent {
-
-    function addActor(address account) external;
-
-    function addAdmin(address account) external;
-
-    function addGrantor(address account) external;
-
-    function addRevoker(address account) external;
-
-    function adminCount() external view returns (uint256);
-
-    function getAdmin(uint256 index) external view returns (address);
-
-    function removeAdmin(address account) external;
-
-}
-
-interface IAdministeredAgentFactory {
-
-    function deploy(address admin, bytes32 salt) external returns (address administeredAgent);
-
-}
+import { IAdministeredAgentLike }        from "../../interfaces/IAdministeredAgentLike.sol";
+import { IAdministeredAgentFactoryLike } from "../../interfaces/IAdministeredAgentFactoryLike.sol";
+import { ISparkVaultLike }               from "../../interfaces/ISparkVaultLike.sol";
 
 interface IERC20 {
 
     function approve(address spender, uint256 amount) external returns (bool);
 
     function balanceOf(address account) external view returns (uint256);
-
-}
-
-interface ISparkVault {
-
-    function SETTER_ROLE() external view returns (bytes32);
-
-    function TAKER_ROLE() external view returns (bytes32);
-
-    function deposit(uint256 assets, address receiver) external returns (uint256 shares);
-
-    function grantRole(bytes32 role, address account) external;
-
-    function initialize(address asset, string memory name, string memory symbol, address admin) external;
-
-    function setDepositCap(uint256 newCap) external;
-
-    function setVsrBounds(uint256 minVsr, uint256 maxVsr) external;
 
 }
 
@@ -129,7 +91,7 @@ contract XLayerSparkSpUSDGPayload {
 
         // Step 1: Deploy the AdministeredAgent with the payload as temporary admin
 
-        _report.agent = IAdministeredAgentFactory(XLayer.SPARK_ADMINISTERED_AGENT_FACTORY).deploy(
+        _report.agent = IAdministeredAgentFactoryLike(XLayer.SPARK_ADMINISTERED_AGENT_FACTORY).deploy(
             address(this),
             SPUSDG_ADMINISTERED_AGENT_SALT
         );
@@ -147,7 +109,7 @@ contract XLayerSparkSpUSDGPayload {
 
         _report.spUSDG = address(new ERC1967Proxy(
             XLayer.SPARK_VAULT_V2_IMPL,
-            abi.encodeCall(ISparkVault.initialize, (XLayer.USDG, SPUSDG_NAME, SPUSDG_SYMBOL, address(this)))
+            abi.encodeCall(ISparkVaultLike.initialize, (XLayer.USDG, SPUSDG_NAME, SPUSDG_SYMBOL, address(this)))
         ));
 
         // Step 4: Configure the AdministeredAgent
@@ -183,7 +145,7 @@ contract XLayerSparkSpUSDGPayload {
     /**********************************************************************************************/
 
     function _configureAdministeredAgent() internal {
-        IAdministeredAgent agent = IAdministeredAgent(_report.agent);
+        IAdministeredAgentLike agent = IAdministeredAgentLike(_report.agent);
 
         agent.addAdmin(XLayer.SPARK_EXECUTOR);
         agent.addActor(XLayer.ALM_RELAYER_MULTISIG);
@@ -219,7 +181,7 @@ contract XLayerSparkSpUSDGPayload {
     }
 
     function _configureSpUSDG() internal {
-        ISparkVault spUSDG = ISparkVault(_report.spUSDG);
+        ISparkVaultLike spUSDG = ISparkVaultLike(_report.spUSDG);
 
         spUSDG.setVsrBounds(MIN_VSR, MAX_VSR);
         spUSDG.setDepositCap(DEPOSIT_CAP);
@@ -233,13 +195,13 @@ contract XLayerSparkSpUSDGPayload {
 
         IERC20(XLayer.USDG).approve(_report.spUSDG, SEED_AMOUNT);
 
-        uint256 shares = ISparkVault(_report.spUSDG).deposit(SEED_AMOUNT, SEED_RECEIVER);
+        uint256 shares = ISparkVaultLike(_report.spUSDG).deposit(SEED_AMOUNT, SEED_RECEIVER);
 
         require(shares == SEED_AMOUNT, "XLayerSparkSpUSDGPayload/seed-shares-mismatch");
     }
 
     function _handoffAdministeredAgent() internal {
-        IAdministeredAgent agent = IAdministeredAgent(_report.agent);
+        IAdministeredAgentLike agent = IAdministeredAgentLike(_report.agent);
 
         agent.removeAdmin(address(this));
 
