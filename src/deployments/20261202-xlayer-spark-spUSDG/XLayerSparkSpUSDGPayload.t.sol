@@ -61,7 +61,7 @@ abstract contract XLayerSparkSpUSDGPayloadTestBase is DeploymentTestBase {
     address internal spUSDGPAU_rateLimits;
 
     function setUp() public virtual {
-        vm.createSelectFork(vm.rpcUrl("xlayer"), _getBlock());
+        vm.createSelectFork("https://rpc.xlayer.tech", _getBlock());
 
         deploymentPayload = _deployPayload();
 
