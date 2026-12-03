@@ -130,8 +130,8 @@ abstract contract DeploymentTestBase is Test {
         assertEq(IAccessControls(target).getRoleMember(role, 0),   account);
     }
 
-    function _assertRoleAdmin(address target, bytes32 role, bytes32 expectedAdmin) internal view {
-        assertEq(IAccessControls(target).getRoleAdmin(role), expectedAdmin);
+    function _assertRoleAdmin(address target, bytes32 role) internal view {
+        assertEq(IAccessControls(target).getRoleAdmin(role), DEFAULT_ADMIN_ROLE);
     }
 
     /**********************************************************************************************/

@@ -277,14 +277,14 @@ contract XLayerSparkSpUSDGPayloadTest_SpUSDGPAU is XLayerSparkSpUSDGPayloadTestB
         _assertOnlyMember(spUSDGPAU_rateLimits, DEFAULT_ADMIN_ROLE, XLayer.SPARK_EXECUTOR);
         _assertOnlyMember(spUSDGPAU_rateLimits, CONTROLLER_ROLE,    spUSDGPAU_controller);
 
-        _assertRoleAdmin(spUSDGPAU_accessControls, DEFAULT_ADMIN_ROLE, DEFAULT_ADMIN_ROLE);
-        _assertRoleAdmin(spUSDGPAU_accessControls, ALLOCATOR_ROLE,     DEFAULT_ADMIN_ROLE);
+        _assertRoleAdmin(spUSDGPAU_accessControls, DEFAULT_ADMIN_ROLE);
+        _assertRoleAdmin(spUSDGPAU_accessControls, ALLOCATOR_ROLE);
 
-        _assertRoleAdmin(spUSDGPAU_almProxy, DEFAULT_ADMIN_ROLE, DEFAULT_ADMIN_ROLE);
-        _assertRoleAdmin(spUSDGPAU_almProxy, CONTROLLER_ROLE,    DEFAULT_ADMIN_ROLE);
+        _assertRoleAdmin(spUSDGPAU_almProxy, DEFAULT_ADMIN_ROLE);
+        _assertRoleAdmin(spUSDGPAU_almProxy, CONTROLLER_ROLE);
 
-        _assertRoleAdmin(spUSDGPAU_rateLimits, DEFAULT_ADMIN_ROLE, DEFAULT_ADMIN_ROLE);
-        _assertRoleAdmin(spUSDGPAU_rateLimits, CONTROLLER_ROLE,    DEFAULT_ADMIN_ROLE);
+        _assertRoleAdmin(spUSDGPAU_rateLimits, DEFAULT_ADMIN_ROLE);
+        _assertRoleAdmin(spUSDGPAU_rateLimits, CONTROLLER_ROLE);
     }
 
     function test_spUSDGPAU_integrations() external view {
@@ -329,9 +329,9 @@ contract XLayerSparkSpUSDGPayloadTest_SpUSDG is XLayerSparkSpUSDGPayloadTestBase
         _assertOnlyMember(spUSDG, TAKER_ROLE,         spUSDGPAU_almProxy);
         _assertOnlyMember(spUSDG, SETTER_ROLE,        agent);
 
-        _assertRoleAdmin(spUSDG, DEFAULT_ADMIN_ROLE, DEFAULT_ADMIN_ROLE);
-        _assertRoleAdmin(spUSDG, TAKER_ROLE,         DEFAULT_ADMIN_ROLE);
-        _assertRoleAdmin(spUSDG, SETTER_ROLE,        DEFAULT_ADMIN_ROLE);
+        _assertRoleAdmin(spUSDG, DEFAULT_ADMIN_ROLE);
+        _assertRoleAdmin(spUSDG, TAKER_ROLE);
+        _assertRoleAdmin(spUSDG, SETTER_ROLE);
     }
 
     function test_spUSDG_seed() external view {
