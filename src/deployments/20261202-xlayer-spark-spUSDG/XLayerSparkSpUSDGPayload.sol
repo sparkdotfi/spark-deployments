@@ -5,6 +5,8 @@ import { ERC1967Proxy } from "../../../lib/spark-vaults-v2/lib/openzeppelin-cont
 
 import { XLayer } from "../../../lib/spark-address-registry/src/XLayer.sol";
 
+import { BeaconConfig } from "../../../lib/diamond-pau/src/libraries/BeaconConfig.sol";
+
 import { IALMProxy }       from "../../../lib/diamond-pau/src/interfaces/IALMProxy.sol";
 import { IPAUFactory }     from "../../../lib/diamond-pau/src/interfaces/IPAUFactory.sol";
 import { IController }     from "../../../lib/diamond-pau/src/interfaces/IController.sol";
@@ -58,7 +60,7 @@ contract XLayerSparkSpUSDGPayload {
     string internal constant SPUSDG_SYMBOL = "spUSDG";
 
     uint256 internal constant MIN_VSR       = 1e27;                              // 0% APY
-    uint256 internal constant MAX_VSR       = 1.000000001847694957439350563e27;  // 6% APY, bc -l <<< 'scale=27; e( l(1.06)/(60 * 60 * 24 * 365) )'
+    uint256 internal constant MAX_VSR       = 1.000000001847694957439350563e27;  // 6% APY, bc -l <<< 'scale=27; e( l(1.000000001847694957439350563)*(60*60*24*365) )'
     uint256 internal constant DEPOSIT_CAP   = 500_000_000e6;
     uint256 internal constant SEED_AMOUNT   = 1e6;
     address internal constant SEED_RECEIVER = address(1);
@@ -141,8 +143,8 @@ contract XLayerSparkSpUSDGPayload {
         // Onboarding facets
 
         bytes32[] memory integrationIds = new bytes32[](2);
-        integrationIds[0] = "TRANSFER_ASSET_FACET";
-        integrationIds[1] = "SPARK_VAULT_FACET";
+        integrationIds[0] = BeaconConfig.TRANSFER_ASSET_INTEGRATION;
+        integrationIds[1] = BeaconConfig.SPARK_VAULT_INTEGRATION;
 
         controller.updateIntegrations(integrationIds);
 
