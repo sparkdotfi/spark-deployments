@@ -263,8 +263,8 @@ contract XLayerSparkSpUSDGPayloadTest_AdministeredAgent is XLayerSparkSpUSDGPayl
 
 contract XLayerSparkSpUSDGPayloadTest_SpUSDGPAU is XLayerSparkSpUSDGPayloadTestBase {
 
-    function test_spUSDGPAU_wiring() external view {
-        _assertWiring(spUSDGPAU_controller, spUSDGPAU_accessControls, spUSDGPAU_almProxy, spUSDGPAU_rateLimits, PAU_BEACON);
+    function test_spUSDGPAU_initialization() external view {
+        _assertControllerInitialization(spUSDGPAU_controller, spUSDGPAU_accessControls, spUSDGPAU_almProxy, spUSDGPAU_rateLimits, PAU_BEACON);
     }
 
     function test_spUSDGPAU_roles() external view {
