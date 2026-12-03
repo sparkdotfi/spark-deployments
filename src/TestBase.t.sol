@@ -196,7 +196,7 @@ abstract contract DeploymentTestBase is Test {
     /*** PAU Assertions                                                                         ***/
     /**********************************************************************************************/
 
-    function _assertWiring(
+    function _assertControllerInitialization(
         address controller,
         address accessControls,
         address almProxy,
@@ -211,61 +211,83 @@ abstract contract DeploymentTestBase is Test {
         assertEq(IController(controller).beacon(),         beacon);
     }
 
-    // Asserts the config and the dispatch entries of one `expected` integration on `target`,
-    // which can be a Beacon or a Controller.
-    function _assertIntegrationWired(address target, IEnumerableIntegrations.Integration memory expected)
+    function _assertIntegrationEq(
+        IEnumerableIntegrations.Integration memory actualIntegration,
+        IEnumerableIntegrations.Integration memory expectedIntegration
+    )
+        internal pure
+    {
+        assertEq(actualIntegration.id,                  expectedIntegration.id);
+        assertEq(actualIntegration.config.facet,        expectedIntegration.config.facet);
+        assertEq(actualIntegration.config.wires.length, expectedIntegration.config.wires.length);
+
+        for (uint256 i; i < expectedIntegration.config.wires.length; ++i) {
+            assertEq(actualIntegration.config.wires[i].callSelector,     expectedIntegration.config.wires[i].callSelector);
+            assertEq(actualIntegration.config.wires[i].delegateSelector, expectedIntegration.config.wires[i].delegateSelector);
+        }
+    }
+
+    // Asserts `target` (a Beacon or a Controller) dispatches every wire of `integration` to its facet.
+    function _assertDispatches(address target, IEnumerableIntegrations.Integration memory integration)
         internal view
     {
-        IEnumerableIntegrations.Config memory actual = IEnumerableIntegrations(target).getConfig(expected.id);
-
-        assertEq(actual.facet,        expected.config.facet);
-        assertEq(actual.wires.length, expected.config.wires.length);
-
-        for (uint256 i; i < expected.config.wires.length; ++i) {
-            IEnumerableIntegrations.Wire memory wire = expected.config.wires[i];
-
-            assertEq(actual.wires[i].callSelector,     wire.callSelector);
-            assertEq(actual.wires[i].delegateSelector, wire.delegateSelector);
-
+        for (uint256 i; i < integration.config.wires.length; ++i) {
             IEnumerableIntegrations.Dispatch memory dispatch =
-                IEnumerableIntegrations(target).getDispatch(wire.callSelector);
+                IEnumerableIntegrations(target).getDispatch(integration.config.wires[i].callSelector);
 
-            assertEq(dispatch.facet,            expected.config.facet);
-            assertEq(dispatch.delegateSelector, wire.delegateSelector);
+            assertEq(dispatch.facet,            integration.config.facet);
+            assertEq(dispatch.delegateSelector, integration.config.wires[i].delegateSelector);
+        }
+    }
+
+    // Asserts the Beacon lists exactly `expectedIntegrations`, in order, dispatches each wire, and every
+    // delegate selector is implemented by its facet.
+    function _assertBeaconConfiguration(
+        address                                      beacon,
+        address                                      accessControls,
+        IEnumerableIntegrations.Integration[] memory expectedIntegrations
+    )
+        internal
+    {
+        IEnumerableIntegrations.Integration[] memory actualIntegrations = IBeacon(beacon).integrations();
+
+        assertEq(actualIntegrations.length, expectedIntegrations.length);
+
+        for (uint256 i; i < expectedIntegrations.length; ++i) {
+            _assertIntegrationEq(actualIntegrations[i], expectedIntegrations[i]);
+            _assertDispatches(beacon,                   expectedIntegrations[i]);
+
+            address facet = expectedIntegrations[i].config.facet;
+
+            for (uint256 j; j < expectedIntegrations[i].config.wires.length; ++j) {
+                bytes4 delegateSelector = expectedIntegrations[i].config.wires[j].delegateSelector;
+
+                assertTrue(
+                    _hasSelector(facet, delegateSelector, accessControls),
+                    string.concat(vm.toString(facet), ": missing delegate selector ", vm.toString(abi.encodePacked(delegateSelector)))
+                );
+            }
         }
     }
 
     // Asserts the Controller wires exactly `ids`, in order, with the Beacon's config for each.
-    function _assertControllerMatchesBeacon(
-        address          controller,
-        address          beacon,
-        bytes32[] memory ids
-    )
+    function _assertControllerMatchesBeacon(address controller, address beacon, bytes32[] memory ids)
         internal view
     {
-        IEnumerableIntegrations.Integration[] memory actual = IController(controller).integrations();
+        IEnumerableIntegrations.Integration[] memory actualIntegrations = IController(controller).integrations();
 
-        assertEq(actual.length, ids.length);
+        assertEq(actualIntegrations.length, ids.length);
 
         for (uint256 i; i < ids.length; ++i) {
-            assertEq(actual[i].id, ids[i]);
-
-            IEnumerableIntegrations.Integration memory expected = IEnumerableIntegrations.Integration({
+            IEnumerableIntegrations.Integration memory expectedIntegration = IEnumerableIntegrations.Integration({
                 id     : ids[i],
                 config : IBeacon(beacon).getConfig(ids[i])
             });
 
-            assertNotEq(expected.config.facet, address(0));
+            assertNotEq(expectedIntegration.config.facet, address(0));
 
-            assertEq(actual[i].config.facet,        expected.config.facet);
-            assertEq(actual[i].config.wires.length, expected.config.wires.length);
-
-            for (uint256 j; j < expected.config.wires.length; ++j) {
-                assertEq(actual[i].config.wires[j].callSelector,     expected.config.wires[j].callSelector);
-                assertEq(actual[i].config.wires[j].delegateSelector, expected.config.wires[j].delegateSelector);
-            }
-
-            _assertIntegrationWired(controller, expected);
+            _assertIntegrationEq(actualIntegrations[i], expectedIntegration);
+            _assertDispatches(controller,               expectedIntegration);
         }
     }
 

@@ -200,8 +200,8 @@ contract ArbitrumSparkSpUSDTPayloadTest_AdministeredAgents is ArbitrumSparkSpUSD
 
 contract ArbitrumSparkSpUSDTPayloadTest_SpUSDTPAU is ArbitrumSparkSpUSDTPayloadTestBase {
 
-    function test_spUSDTPAU_wiring() external view {
-        _assertWiring(spUSDTPAU_controller, spUSDTPAU_accessControls, spUSDTPAU_almProxy, spUSDTPAU_rateLimits, PAU_BEACON);
+    function test_spUSDTPAU_initialization() external view {
+        _assertControllerInitialization(spUSDTPAU_controller, spUSDTPAU_accessControls, spUSDTPAU_almProxy, spUSDTPAU_rateLimits, PAU_BEACON);
     }
 
     function test_spUSDTPAU_roles() external view {

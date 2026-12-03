@@ -25,8 +25,6 @@ interface ISparkVaultLike {
 
     function maxVsr() external view returns (uint256);
 
-    function minVsr() external view returns (uint256);
-
     function name() external view returns (string memory);
 
     function redeem(uint256 shares, address receiver, address owner) external returns (uint256 assets);
@@ -40,8 +38,6 @@ interface ISparkVaultLike {
     function symbol() external view returns (string memory);
 
     function totalAssets() external view returns (uint256);
-
-    function totalSupply() external view returns (uint256);
 
     function version() external view returns (string memory);
 
