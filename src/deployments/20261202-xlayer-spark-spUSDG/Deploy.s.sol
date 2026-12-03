@@ -30,7 +30,7 @@ contract Deploy is DeployBase {
 
         require(IERC20Like(XLayer.USDG).transfer(predicted, SEED_AMOUNT), "Deploy/seed-transfer-failed");
 
-        payload = address(new XLayerSparkSpUSDGPayload{salt: SALT}());
+        payload = address(new XLayerSparkSpUSDGPayload{ salt: SALT }());
 
         require(payload == predicted, "Deploy/unexpected-payload-address");
     }
