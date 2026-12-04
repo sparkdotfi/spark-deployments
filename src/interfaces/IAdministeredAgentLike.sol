@@ -15,6 +15,8 @@ interface IAdministeredAgentLike {
 
     function addRevoker(address account) external;
 
+    function removeActor(address account) external;
+
     function removeAdmin(address account) external;
 
     function call(address target, bytes memory data) external payable returns (bytes memory result);
