@@ -3,13 +3,15 @@ pragma solidity ^0.8.34;
 
 import { IAccessControl } from "../../../lib/diamond-pau/lib/openzeppelin-contracts/contracts/access/IAccessControl.sol";
 
-import { XLayer } from "../../../lib/spark-address-registry/src/XLayer.sol";
-
 import { IPAUFactory } from "../../../lib/diamond-pau/src/interfaces/IPAUFactory.sol";
 import { IRateLimits } from "../../../lib/diamond-pau/src/interfaces/IRateLimits.sol";
 
 import { ISparkVaultController }    from "../../../lib/diamond-pau/src/facets/spark-vault/ISparkVaultController.sol";
 import { ITransferAssetController } from "../../../lib/diamond-pau/src/facets/transfer-asset/ITransferAssetController.sol";
+
+import { XLayer } from "../../../lib/spark-address-registry/src/XLayer.sol";
+
+import { ERC1967Utils } from "../../../lib/spark-vaults-v2/lib/openzeppelin-contracts/contracts/proxy/ERC1967/ERC1967Utils.sol";
 
 import { IAdministeredAgentLike } from "../../interfaces/IAdministeredAgentLike.sol";
 import { ISparkVaultLike }        from "../../interfaces/ISparkVaultLike.sol";
@@ -35,9 +37,6 @@ abstract contract XLayerSparkSpUSDGPayloadTestBase is DeploymentTestBase {
     bytes32 internal constant SETTER_ROLE = keccak256("SETTER_ROLE");
     bytes32 internal constant TAKER_ROLE  = keccak256("TAKER_ROLE");
 
-    // ERC-1967 implementation slot
-    bytes32 internal constant IMPLEMENTATION_SLOT = 0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc;
-
     address internal constant PAU_BEACON = XLayer.SPARK_BEACON;
 
     address internal constant SPUSDC = XLayer.SPARK_VAULT_V2_SPUSDC;
@@ -46,7 +45,7 @@ abstract contract XLayerSparkSpUSDGPayloadTestBase is DeploymentTestBase {
     uint256 internal constant RAY = 1e27;
 
     uint256 internal constant MIN_VSR     = 1e27;
-    uint256 internal constant MAX_VSR     = 1000000001847694957439350563;
+    uint256 internal constant MAX_VSR     = 1.000000001847694957439350563e27;
     uint256 internal constant DEPOSIT_CAP = 500_000_000e6;
     uint256 internal constant SEED_AMOUNT = 1e6;
 
@@ -189,13 +188,17 @@ contract XLayerSparkSpUSDGPayloadTest_Payload is XLayerSparkSpUSDGPayloadTestBas
         assertEq(pauFactory.isController(spUSDGPAU_controller),         true);
         assertEq(pauFactory.isRateLimits(spUSDGPAU_rateLimits),         true);
 
+        bytes32 expectedSPUSDGImplementation = bytes32(uint256(uint160(XLayer.SPARK_VAULT_V2_IMPL)));
+        bytes32 spUSDCImplementation         = vm.load(SPUSDC, ERC1967Utils.IMPLEMENTATION_SLOT);
+        bytes32 spUSDGImplementation         = vm.load(spUSDG, ERC1967Utils.IMPLEMENTATION_SLOT);
+
         // spUSDG is a proxy to the same implementation as spUSDC.
-        assertEq(vm.load(spUSDG, IMPLEMENTATION_SLOT), bytes32(uint256(uint160(XLayer.SPARK_VAULT_V2_IMPL))));
-        assertEq(vm.load(spUSDG, IMPLEMENTATION_SLOT), vm.load(SPUSDC, IMPLEMENTATION_SLOT));
+        assertEq(spUSDGImplementation, expectedSPUSDGImplementation);
+        assertEq(spUSDGImplementation, spUSDCImplementation);
     }
 
     function test_deploymentPayload_holdsNoRoles() external view {
-        _assertHoldsNoRoles(deploymentPayload, _accessControlled(), _roles(), _agents());
+        _sanityCheckNoRoles(deploymentPayload, _accessControlled(), _roles(), _agents());
 
         // The seed is fully deposited and nothing is left behind.
         assertEq(IERC20Like(USDG).balanceOf(deploymentPayload),         0);
@@ -274,15 +277,6 @@ contract XLayerSparkSpUSDGPayloadTest_SpUSDGPAU is XLayerSparkSpUSDGPayloadTestB
 
         _assertOnlyMember(spUSDGPAU_rateLimits, DEFAULT_ADMIN_ROLE, XLayer.SPARK_EXECUTOR);
         _assertOnlyMember(spUSDGPAU_rateLimits, CONTROLLER_ROLE,    spUSDGPAU_controller);
-
-        _assertRoleAdmin(spUSDGPAU_accessControls, DEFAULT_ADMIN_ROLE);
-        _assertRoleAdmin(spUSDGPAU_accessControls, ALLOCATOR_ROLE);
-
-        _assertRoleAdmin(spUSDGPAU_almProxy, DEFAULT_ADMIN_ROLE);
-        _assertRoleAdmin(spUSDGPAU_almProxy, CONTROLLER_ROLE);
-
-        _assertRoleAdmin(spUSDGPAU_rateLimits, DEFAULT_ADMIN_ROLE);
-        _assertRoleAdmin(spUSDGPAU_rateLimits, CONTROLLER_ROLE);
     }
 
     function test_spUSDGPAU_integrations() external view {
@@ -326,10 +320,6 @@ contract XLayerSparkSpUSDGPayloadTest_SpUSDG is XLayerSparkSpUSDGPayloadTestBase
         _assertOnlyMember(spUSDG, DEFAULT_ADMIN_ROLE, XLayer.SPARK_EXECUTOR);
         _assertOnlyMember(spUSDG, TAKER_ROLE,         spUSDGPAU_almProxy);
         _assertOnlyMember(spUSDG, SETTER_ROLE,        XLayer.SPUSDC_PAU_ADMINISTERED_AGENT);
-
-        _assertRoleAdmin(spUSDG, DEFAULT_ADMIN_ROLE);
-        _assertRoleAdmin(spUSDG, TAKER_ROLE);
-        _assertRoleAdmin(spUSDG, SETTER_ROLE);
     }
 
     function test_spUSDG_seed() external view {

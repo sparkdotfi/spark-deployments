@@ -96,8 +96,7 @@ abstract contract DeploymentTestBase is Test {
         }
     }
 
-    // `account` holds none of `roles` on `accessControlled` and no role on any of `agents`.
-    function _assertHoldsNoRoles(
+    function _sanityCheckNoRoles(
         address          account,
         address[] memory accessControlled,
         bytes32[] memory roles,
@@ -106,8 +105,11 @@ abstract contract DeploymentTestBase is Test {
         internal view
     {
         for (uint256 i; i < accessControlled.length; ++i) {
+            IAccessControls target = IAccessControls(accessControlled[i]);
+
             for (uint256 j; j < roles.length; ++j) {
-                assertEq(IAccessControls(accessControlled[i]).hasRole(roles[j], account), false);
+                assertEq(target.hasRole(roles[j], account), false);
+                assertEq(target.getRoleAdmin(roles[j]),     DEFAULT_ADMIN_ROLE);
             }
         }
 
@@ -128,10 +130,6 @@ abstract contract DeploymentTestBase is Test {
     function _assertOnlyMember(address target, bytes32 role, address account) internal view {
         assertEq(IAccessControls(target).getRoleMemberCount(role), 1);
         assertEq(IAccessControls(target).getRoleMember(role, 0),   account);
-    }
-
-    function _assertRoleAdmin(address target, bytes32 role) internal view {
-        assertEq(IAccessControls(target).getRoleAdmin(role), DEFAULT_ADMIN_ROLE);
     }
 
     /**********************************************************************************************/
