@@ -353,7 +353,8 @@ contract XLayerSparkSpUSDGPayloadTest_SpUSDG is XLayerSparkSpUSDGPayloadTestBase
 
 contract XLayerSparkSpUSDGPayloadTest_E2E is XLayerSparkSpUSDGPayloadTestBase {
 
-    uint256 internal constant AMOUNT = 1_000_000e6;
+    uint256 internal constant AMOUNT       = 1_000_000e6;
+    uint256 internal constant FIVE_PCT_VSR = 1.000000001547125957863212448e27; // 5% APY, bc -l <<< 'scale=27; e( l(1.05)/(60*60*24*365) )'
 
     function setUp() public override {
         super.setUp();
@@ -496,6 +497,77 @@ contract XLayerSparkSpUSDGPayloadTest_E2E is XLayerSparkSpUSDGPayloadTestBase {
 
         assertEq(IERC20Like(USDG).balanceOf(user), AMOUNT + 1);
         assertEq(vault.totalAssets(),              SEED_AMOUNT);
+    }
+
+    function test_e2e_user_depositsAndRedeemsWithInterest() external {
+        ISparkVaultLike vault = ISparkVaultLike(spUSDG);
+        IERC20Like      usdg  = IERC20Like(USDG);
+
+        // 1. Setter sets VSR to 5%.
+        _callThroughAgent(spUSDG, abi.encodeCall(ISparkVaultLike.setVsr, (FIVE_PCT_VSR)));
+
+        assertEq(vault.vsr(), FIVE_PCT_VSR);
+
+        // 2. User deposits 1 million USDG.
+        address depositor = makeAddr("depositor");
+
+        deal(USDG, depositor, AMOUNT);
+
+        vm.startPrank(depositor);
+
+        usdg.approve(spUSDG, AMOUNT);
+
+        assertEq(vault.deposit(AMOUNT, depositor), AMOUNT);
+
+        vm.stopPrank();
+
+        assertEq(vault.balanceOf(depositor), AMOUNT);
+        assertEq(usdg.balanceOf(depositor),  0);
+
+        // 3. Relayer takes 1 million USDG from the vault into the ALMProxy.
+        assertEq(usdg.balanceOf(spUSDG),             SEED_AMOUNT + 2 * AMOUNT);
+        assertEq(usdg.balanceOf(spUSDGPAU_almProxy), 0);
+
+        _callThroughAgent(spUSDGPAU_controller, abi.encodeCall(ISparkVaultController.sparkVault_take, (spUSDG, AMOUNT)));
+
+        assertEq(usdg.balanceOf(spUSDG),             SEED_AMOUNT + AMOUNT);
+        assertEq(usdg.balanceOf(spUSDGPAU_almProxy), AMOUNT);
+
+        assertEq(vault.totalAssets(), SEED_AMOUNT + 2 * AMOUNT);
+        assertEq(vault.totalSupply(), SEED_AMOUNT + 2 * AMOUNT);
+
+        assertEq(IRateLimits(spUSDGPAU_rateLimits).getCurrentRateLimit(_takeKey()), type(uint256).max);
+
+        // 4. Warp 365 days so 5% APY accrues.
+        vm.warp(block.timestamp + 365 days);
+
+        uint256 expectedAssets = vault.convertToAssets(AMOUNT);
+        uint256 interest       = expectedAssets - AMOUNT;
+
+        assertEq(expectedAssets, 1_049_999.999999e6);
+        assertEq(interest,       49_999.999999e6);
+
+        // 5. Deal the accrued interest into the ALMProxy.
+        deal(USDG, spUSDGPAU_almProxy, usdg.balanceOf(spUSDGPAU_almProxy) + interest);
+
+        assertEq(usdg.balanceOf(spUSDGPAU_almProxy), AMOUNT + interest);
+
+        // 6. Relayer transfers the interest from the ALMProxy back to the vault.
+        _callThroughAgent(spUSDGPAU_controller, abi.encodeCall(ITransferAssetController.transferAsset_transfer, (USDG, spUSDG, interest)));
+
+        assertEq(usdg.balanceOf(spUSDGPAU_almProxy), AMOUNT);
+        assertEq(usdg.balanceOf(spUSDG),             SEED_AMOUNT + AMOUNT + interest);
+
+        assertEq(IRateLimits(spUSDGPAU_rateLimits).getCurrentRateLimit(_transferKey()), type(uint256).max);
+
+        // 7. User withdraws their entire vault balance, including accrued interest.
+        vm.prank(depositor);
+        uint256 assets = vault.redeem(AMOUNT, depositor, depositor);
+
+        assertEq(assets,                     expectedAssets);
+        assertEq(vault.balanceOf(depositor), 0);
+        assertEq(usdg.balanceOf(depositor),  expectedAssets);
+        assertEq(usdg.balanceOf(spUSDG),     SEED_AMOUNT);
     }
 
 }
