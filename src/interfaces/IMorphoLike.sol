@@ -66,7 +66,43 @@ interface IMorphoOracleLike {
 
 }
 
+interface IMorphoChainlinkOracleV2Like is IMorphoOracleLike {
+
+    function BASE_FEED_1() external view returns (address);
+
+    function BASE_FEED_2() external view returns (address);
+
+    function BASE_VAULT() external view returns (address);
+
+    function BASE_VAULT_CONVERSION_SAMPLE() external view returns (uint256);
+
+    function QUOTE_FEED_1() external view returns (address);
+
+    function QUOTE_FEED_2() external view returns (address);
+
+    function QUOTE_VAULT() external view returns (address);
+
+    function QUOTE_VAULT_CONVERSION_SAMPLE() external view returns (uint256);
+
+    function SCALE_FACTOR() external view returns (uint256);
+
+}
+
 interface IMorphoChainlinkOracleV2FactoryLike {
+
+    function createMorphoChainlinkOracleV2(
+        address baseVault,
+        uint256 baseVaultConversionSample,
+        address baseFeed1,
+        address baseFeed2,
+        uint256 baseTokenDecimals,
+        address quoteVault,
+        uint256 quoteVaultConversionSample,
+        address quoteFeed1,
+        address quoteFeed2,
+        uint256 quoteTokenDecimals,
+        bytes32 salt
+    ) external returns (address oracle);
 
     function isMorphoChainlinkOracleV2(address oracle) external view returns (bool);
 

@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 pragma solidity ^0.8.34;
 
-import { IMorphoLike, IMorphoOracleLike, MarketParams } from "./interfaces/IMorphoLike.sol";
+import {
+    IMorphoChainlinkOracleV2FactoryLike,
+    IMorphoChainlinkOracleV2Like,
+    IMorphoLike,
+    IMorphoOracleLike,
+    MarketParams
+} from "./interfaces/IMorphoLike.sol";
 
 import { IMorphoMarketV1AdapterV2Like, IVaultV2Like } from "./interfaces/IMorphoVaultV2Like.sol";
 
@@ -10,6 +16,16 @@ interface IERC20MinimalLike {
     function approve(address spender, uint256 amount) external returns (bool);
 
     function balanceOf(address account) external view returns (uint256);
+
+}
+
+interface IERC4626MinimalLike {
+
+    function asset() external view returns (address);
+
+    function convertToAssets(uint256 shares) external view returns (uint256);
+
+    function deposit(uint256 assets, address receiver) external returns (uint256 shares);
 
 }
 
@@ -138,8 +154,85 @@ abstract contract MorphoVaultV2PayloadBase {
     }
 
     /**********************************************************************************************/
+    /*** Oracles                                                                                ***/
+    /**********************************************************************************************/
+
+    /**
+     * @dev Returns `expected`, creating it through the Morpho Chainlink oracle factory if it has no
+     *      code yet. The factory deploys with CREATE2 from its own address, so the oracle's address
+     *      depends only on the inputs and the salt, not on the caller: anyone creating it first
+     *      with the same inputs leaves the same oracle, which is then reused.
+     */
+    function _getOrCreateVaultOracle(
+        address oracleFactory,
+        address expected,
+        address baseVault,
+        uint256 conversionSample,
+        uint256 baseTokenDecimals,
+        uint256 quoteTokenDecimals,
+        bytes32 salt
+    )
+        internal returns (address oracle)
+    {
+        if (expected.code.length != 0) return expected;
+
+        oracle = IMorphoChainlinkOracleV2FactoryLike(oracleFactory).createMorphoChainlinkOracleV2(
+            baseVault, conversionSample, address(0), address(0), baseTokenDecimals,
+            address(0), 1,               address(0), address(0), quoteTokenDecimals,
+            salt
+        );
+
+        require(oracle == expected, "MorphoVaultV2PayloadBase/unexpected-oracle-address");
+    }
+
+    /**
+     * @dev Requires `oracle` to be factory-made (so immutable) and to price `baseVault` shares by
+     *      `convertToAssets` alone, with no feeds: the vault's asset is read 1:1 as the loan token.
+     *      Assumes the vault's asset and the loan token have the same decimals.
+     */
+    function _checkVaultOracle(address oracleFactory, address oracle, address baseVault, uint256 conversionSample)
+        internal view
+    {
+        IMorphoChainlinkOracleV2Like oracle_ = IMorphoChainlinkOracleV2Like(oracle);
+
+        require(
+            IMorphoChainlinkOracleV2FactoryLike(oracleFactory).isMorphoChainlinkOracleV2(oracle),
+            "MorphoVaultV2PayloadBase/oracle-not-from-factory"
+        );
+
+        require(oracle_.BASE_VAULT()                    == baseVault,        "MorphoVaultV2PayloadBase/oracle-base-vault");
+        require(oracle_.BASE_VAULT_CONVERSION_SAMPLE()  == conversionSample, "MorphoVaultV2PayloadBase/oracle-conversion-sample");
+        require(oracle_.QUOTE_VAULT()                   == address(0),       "MorphoVaultV2PayloadBase/oracle-quote-vault");
+        require(oracle_.QUOTE_VAULT_CONVERSION_SAMPLE() == 1,                "MorphoVaultV2PayloadBase/oracle-quote-sample");
+
+        require(
+            oracle_.BASE_FEED_1()  == address(0) && oracle_.BASE_FEED_2()  == address(0) &&
+            oracle_.QUOTE_FEED_1() == address(0) && oracle_.QUOTE_FEED_2() == address(0),
+            "MorphoVaultV2PayloadBase/oracle-feeds"
+        );
+
+        require(oracle_.SCALE_FACTOR() == ORACLE_PRICE_SCALE / conversionSample, "MorphoVaultV2PayloadBase/oracle-scale");
+
+        require(
+            oracle_.price() == oracle_.SCALE_FACTOR() * IERC4626MinimalLike(baseVault).convertToAssets(conversionSample),
+            "MorphoVaultV2PayloadBase/oracle-price"
+        );
+    }
+
+    /**********************************************************************************************/
     /*** Tokens                                                                                 ***/
     /**********************************************************************************************/
+
+    // Deposits this contract's whole balance of `vault`'s asset into `vault`, if it has any.
+    function _depositAllInto(address vault) internal {
+        address asset   = IERC4626MinimalLike(vault).asset();
+        uint256 balance = IERC20MinimalLike(asset).balanceOf(address(this));
+
+        if (balance == 0) return;
+
+        _approve(asset, vault, balance);
+        IERC4626MinimalLike(vault).deposit(balance, address(this));
+    }
 
     // Tolerates tokens that return nothing from `approve`.
     function _approve(address token, address spender, uint256 amount) internal {
