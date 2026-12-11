@@ -9,6 +9,7 @@ Deployments built this way:
 | `deployments/20261201-mainnet-sentora-spark-pyusd-vault` | Sentora x Spark PYUSD, Ethereum | Four token-collateral markets seeded in a loop, one of them already live; a force-deallocate penalty; four sentinels |
 | `deployments/20261111-xlayer-spark-blue-chip-usdc-vault` | Spark Blue Chip USDC, X Layer | A vault oracle created by the payload; two of the three markets already live; vault-token collateral |
 | `deployments/20261201-xlayer-spark-blue-chip-usdt0-vault` | Spark Blue Chip USDT0, X Layer | Three new markets; spUSDT collateral minted from USDT0, the loan token itself; three allocators |
+| `deployments/20261205-xlayer-spark-spusdg-market` | No vault: the spUSDG/USDC market only | Step 1 alone, with no vault role: adding a market to an existing vault, or splitting a large vault deployment |
 
 ## Files
 
@@ -30,7 +31,7 @@ There is no shared configuration struct. Each deployment folder has:
 | Step | Helpers | Rule the helper keeps |
 |---|---|---|
 | 1. Oracles | `_getOrCreateVaultOracle`, `_checkFactoryOracle`, `_checkVaultOracle`, `_checkFeedOracle` | A created oracle must land at its predicted address. One created earlier by anyone is reused |
-| 1. Markets | `_needsSeed`, `_mintShares` or `_depositAllInto`, `_createAndSeedMarket` | A market that already has supply is used as it is. A seeded market is at 90% utilization, and the seed borrow stays with the payload |
+| 1. Markets | `_needsSeed`, `_mintShares` or `_depositAllInto`, `_createAndSeedMarket` | A market that already has supply is used as it is. A seeded market is at 90% utilization, and the seed borrow stays with the payload. A payload with no vault seed sends the borrowed loan token on with `_transferAll` |
 | 2. Vault and adapter | `_createVault`, `_createAdapter` | The adapter's IRM is checked |
 | 3. Owner settings | direct calls: `setCurator(address(this))`, `setName`, `setSymbol` | |
 | 4. Curator settings | `_setAdapterRegistry`, `_addAdapter`, `_addAllocator`, `_setPerformanceFee`, `_setManagementFee`, `_setForceDeallocatePenalty`, `_setAdapterCaps`, `_setMarketCaps` | The fee recipient is set before its fee. Every absolute cap gets a 100% relative cap |
@@ -67,7 +68,7 @@ When a market's collateral is an ERC4626 vault, the payload is funded with that 
 | Runtime code, EIP-170 | 24,576 bytes | 549 bytes: only `report()` |
 | Gas per transaction, EIP-7825 | 16,777,216 | Estimated at 11–12M for PYUSD. `test_fitsTransactionLimits` asserts the limit for each deployment |
 
-Gas is the binding limit: `createVaultV2` alone costs about 4.5M, and each market, seed and cap adds to that. If a larger vault goes over the cap, split the oracle and market steps into an earlier payload. Those steps need no role on the vault.
+Gas is the binding limit: `createVaultV2` alone costs about 4.5M, and each market, seed and cap adds to that. If a larger vault goes over the cap, split the oracle and market steps into an earlier payload shaped like `20261205-xlayer-spark-spusdg-market`. Those steps need no role on the vault, and the vault payload then finds its markets seeded and leaves them as they are.
 
 ## Adding a deployment
 

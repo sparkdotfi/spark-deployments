@@ -22,6 +22,8 @@ interface IERC20MinimalLike {
 
     function balanceOf(address account) external view returns (uint256);
 
+    function transfer(address to, uint256 amount) external returns (bool);
+
 }
 
 interface IERC4626MinimalLike {
@@ -517,6 +519,24 @@ abstract contract MorphoVaultV2PayloadBase {
     /**********************************************************************************************/
     /*** Tokens                                                                                 ***/
     /**********************************************************************************************/
+
+    /**
+     * @dev Sends this contract's whole balance of `token` to `to`, if it has any. For a payload
+     *      that seeds markets without a vault to absorb the seed borrows, so none is left behind.
+     */
+    function _transferAll(address token, address to) internal {
+        uint256 balance = IERC20MinimalLike(token).balanceOf(address(this));
+
+        if (balance == 0) return;
+
+        ( bool success, bytes memory returnData ) =
+            token.call(abi.encodeCall(IERC20MinimalLike.transfer, (to, balance)));
+
+        require(
+            success && (returnData.length == 0 || abi.decode(returnData, (bool))),
+            "MorphoVaultV2PayloadBase/transfer-failed"
+        );
+    }
 
     // Tolerates tokens that return nothing from `approve`.
     function _approve(address token, address spender, uint256 amount) internal {
