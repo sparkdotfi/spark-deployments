@@ -10,11 +10,19 @@ import { IVaultV2Like } from "../../interfaces/IMorphoVaultV2Like.sol";
 import { MorphoVaultV2PayloadBase } from "../../MorphoVaultV2PayloadBase.sol";
 
 /**
- * @title  EthereumSentoraSparkPYUSDVaultConfig
- * @notice Everything specific to this vault: roles, fees, timelocks, markets, seeds and protocol
- *         addresses, and the seed funding. The payload, Deploy.s.sol and the tests all read it here.
+ * @title  EthereumSentoraSparkPYUSDVaultPayload
+ * @notice One-shot deployment payload for the Sentora x Spark PYUSD Morpho Vault V2 on Ethereum.
+ *         Its constructor creates and seeds the markets, creates and configures the vault and
+ *         adapter, seeds the vault, locks them and hands them over, keeping no role. Any failure
+ *         reverts the whole deployment, so no EOA ever holds a role on the vault and it cannot be
+ *         left half-configured.
+ * @dev    The seeds are paid from tokens held by this contract, so the deployer transfers PYUSD and
+ *         the seed collateral to the payload's deterministic address before deploying it (see
+ *         Deploy.s.sol). Each seed takes exactly what it needs and the rest goes to
+ *         REFUND_RECIPIENT. Reproduces the vault deployed by the 126-transaction script in
+ *         spark-spell-pipeline cycles/20261217/morpho-pyusd-vault (GOV-380).
  */
-abstract contract EthereumSentoraSparkPYUSDVaultConfig is MorphoVaultV2PayloadBase {
+contract EthereumSentoraSparkPYUSDVaultPayload is MorphoVaultV2PayloadBase {
 
     /**********************************************************************************************/
     /*** Deployment configuration. Review every value for each new deployment.                ***/
@@ -65,7 +73,11 @@ abstract contract EthereumSentoraSparkPYUSDVaultConfig is MorphoVaultV2PayloadBa
     uint256 internal constant MARKET_SEED_SUPPLY           = 1e6;
     uint256 internal constant MARKET_SEED_BORROW           = 0.9e6;
     uint256 internal constant MARKET_SEED_COLLATERAL_VALUE = 1.8e6;
-    uint256 internal constant VAULT_SEED_MIN_ASSETS        = 1e6;
+    uint256 internal constant VAULT_SEED_ASSETS            = 1e6;
+
+    // Receives what the seeds do not use of the funding, the seed borrows included. Placeholder:
+    // spark-ops, which funds the deployment.
+    address internal constant REFUND_RECIPIENT = 0x95293975f62eBa19CE873BcDE0f21de2Cc32f16a;
 
     // Markets. Every oracle is a factory-made MorphoChainlinkOracleV2 with PYUSD fixed at 1.
 
@@ -125,50 +137,9 @@ abstract contract EthereumSentoraSparkPYUSDVaultConfig is MorphoVaultV2PayloadBa
         }
     }
 
-
-    /**
-     * @dev The tokens the payload needs at its address before it is deployed: for each market
-     *      without supply, its net PYUSD (supply minus borrow) and its seed collateral, plus
-     *      `bufferBps` for price moves before inclusion; and the vault seed. Because the vault seed
-     *      is at least the market seed supply, the payload always holds enough PYUSD for the next
-     *      market supply before that market's borrow returns most of it.
-     */
-    function _seedFunding(uint256 bufferBps) internal view returns (address[] memory tokens, uint256[] memory amounts) {
-        require(VAULT_SEED_MIN_ASSETS >= MARKET_SEED_SUPPLY, "EthereumSentoraSparkPYUSDVaultConfig/vault-seed-below-market-supply");
-
-        MarketParams[] memory marketParams = _marketParams();
-
-        tokens  = new address[](marketParams.length + 1);
-        amounts = new uint256[](marketParams.length + 1);
-
-        tokens[0]  = ASSET;
-        amounts[0] = VAULT_SEED_MIN_ASSETS;
-
-        for (uint256 i; i < marketParams.length; ++i) {
-            tokens[i + 1] = marketParams[i].collateralToken;
-
-            if (!_needsSeed(MORPHO, marketParams[i])) continue;
-
-            amounts[0]     += MARKET_SEED_SUPPLY - MARKET_SEED_BORROW;
-            amounts[i + 1]  = _withBuffer(_collateralFor(marketParams[i].oracle, MARKET_SEED_COLLATERAL_VALUE), bufferBps);
-        }
-    }
-
-}
-
-/**
- * @title  EthereumSentoraSparkPYUSDVaultPayload
- * @notice One-shot deployment payload for the Sentora x Spark PYUSD Morpho Vault V2 on Ethereum.
- *         Its constructor creates and seeds the markets, creates and configures the vault and
- *         adapter, seeds the vault, locks them and hands them over, keeping no role. Any failure
- *         reverts the whole deployment, so no EOA ever holds a role on the vault and it cannot be
- *         left half-configured.
- * @dev    The seeds are paid from tokens held by this contract, so the deployer transfers PYUSD and
- *         the seed collateral to the payload's deterministic address before deploying it (see
- *         Deploy.s.sol). Reproduces the vault deployed by the 126-transaction script in
- *         spark-spell-pipeline cycles/20261217/morpho-pyusd-vault (GOV-380).
- */
-contract EthereumSentoraSparkPYUSDVaultPayload is EthereumSentoraSparkPYUSDVaultConfig {
+    /**********************************************************************************************/
+    /*** Deployment                                                                             ***/
+    /**********************************************************************************************/
 
     struct Report {
         address   vault;
@@ -238,9 +209,15 @@ contract EthereumSentoraSparkPYUSDVaultPayload is EthereumSentoraSparkPYUSDVault
 
         IVaultV2Like(vault).setMaxRate(MAX_RATE);
 
-        // Step 6: Vault seed, the PYUSD left after the market seeds
+        // Step 6: Vault seed, then refund every funding token
 
-        _seedVault(vault, VAULT_SEED_MIN_ASSETS);
+        _seedVault(vault, VAULT_SEED_ASSETS);
+
+        _transferAll(ASSET, REFUND_RECIPIENT);
+
+        for (uint256 i; i < markets.length; ++i) {
+            _transferAll(markets[i].collateralToken, REFUND_RECIPIENT);
+        }
 
         // Step 7: Timelocks and abdications
 

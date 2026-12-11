@@ -3,19 +3,26 @@ pragma solidity ^0.8.34;
 
 import { XLayer } from "../../../lib/spark-address-registry/src/XLayer.sol";
 
-import { IMorphoChainlinkOracleV2FactoryLike, IMorphoLike, IMorphoOracleLike } from "../../interfaces/IMorphoLike.sol";
+import {
+    IMorphoChainlinkOracleV2FactoryLike,
+    IMorphoLike,
+    IMorphoOracleLike,
+    MarketParams
+} from "../../interfaces/IMorphoLike.sol";
 
 import { IVaultV2Like } from "../../interfaces/IMorphoVaultV2Like.sol";
 
 import { IERC4626MinimalLike } from "../../MorphoVaultV2PayloadBase.sol";
 
-import { IERC20TestLike, MorphoVaultV2PayloadTestBase } from "../../MorphoVaultV2TestBase.t.sol";
+import { MorphoVaultV2PayloadTestBase } from "../../MorphoVaultV2TestBase.t.sol";
 
 import { XLayerSparkBlueChipUSDCVaultPayload } from "../20261111-xlayer-spark-blue-chip-usdc-vault/XLayerSparkBlueChipUSDCVaultPayload.sol";
 
-import { XLayerSparkSpUSDGMarketConfig, XLayerSparkSpUSDGMarketPayload } from "./XLayerSparkSpUSDGMarketPayload.sol";
+import { Deploy } from "./Deploy.s.sol";
 
-abstract contract XLayerSparkSpUSDGMarketPayloadTestBase is MorphoVaultV2PayloadTestBase, XLayerSparkSpUSDGMarketConfig {
+import { XLayerSparkSpUSDGMarketPayload } from "./XLayerSparkSpUSDGMarketPayload.sol";
+
+abstract contract XLayerSparkSpUSDGMarketPayloadTestBase is MorphoVaultV2PayloadTestBase {
 
     string internal constant XLAYER_RPC_URL = "https://rpc.xlayer.tech";
 
@@ -26,12 +33,30 @@ abstract contract XLayerSparkSpUSDGMarketPayloadTestBase is MorphoVaultV2Payload
     // After the live seeding.
     uint256 internal constant BLOCK_AFTER_LIVE = 77_734_950;
 
-    uint256 internal constant COLLATERAL_BUFFER_BPS = 1_000;
+    /**********************************************************************************************/
+    /*** The expected deployment, written out here independently of the payload                ***/
+    /**********************************************************************************************/
+
+    address internal constant MORPHO         = 0xeb00C490E888286357dC5B0a35D37D9260D11Ab5;
+    address internal constant IRM            = 0x5688FF1aBC4089cB69dC0F56727E696A49D77E24;
+    address internal constant ORACLE_FACTORY = 0x625Eb26d759ef8077202d4a5A63098B4B28616Db;
+
+    address internal constant LOAN_TOKEN = XLayer.USDC;
+    address internal constant SPUSDG     = 0x79fa5824C20a769639d5F80A0B16ad29fF226Dfc;
+    uint256 internal constant LLTV       = 0.945e18;
+
+    address internal constant ORACLE_SPUSDG        = 0xAB23A425329b4885cA9D2fE5537b9C36E5aEdA2B;
+    uint256 internal constant ORACLE_SPUSDG_SAMPLE = 1e18;
+    bytes32 internal constant ORACLE_SPUSDG_SALT   = bytes32(0);
+
+    uint256 internal constant MARKET_SEED_SUPPLY           = 1e6;
+    uint256 internal constant MARKET_SEED_BORROW           = 0.9e6;
+    uint256 internal constant MARKET_SEED_COLLATERAL_VALUE = 1.8e6;
+
+    address internal constant REFUND_RECIPIENT = 0x95293975f62eBa19CE873BcDE0f21de2Cc32f16a;  // spark-ops
 
     // The market id the live seeding recorded.
     bytes32 internal constant LIVE_MARKET_ID = 0x723cf10b2c942b1ec28a15d7d706c0caf4edb3a8e7f6d3e85c5ec99ce13ba7f9;
-
-    uint256 internal recipientBalanceBefore;
 
     function setUp() public virtual {
         vm.createSelectFork(XLAYER_RPC_URL, BLOCK_BEFORE_LIVE);
@@ -42,12 +67,15 @@ abstract contract XLayerSparkSpUSDGMarketPayloadTestBase is MorphoVaultV2Payload
         vm.label(ORACLE_SPUSDG, "oracleSpUSDG");
     }
 
+    // Funded as Deploy.s.sol funds it.
     function _deploy() internal {
-        ( address[] memory tokens, uint256[] memory amounts ) = _seedFunding(COLLATERAL_BUFFER_BPS);
+        ( address[] memory tokens, uint256[] memory amounts ) = new Deploy().funding();
 
-        recipientBalanceBefore = IERC20TestLike(LOAN_TOKEN).balanceOf(SEED_BORROW_RECIPIENT);
+        _deployFundedAndMeasure(type(XLayerSparkSpUSDGMarketPayload).creationCode, tokens, amounts, REFUND_RECIPIENT);
+    }
 
-        _deployFunded(type(XLayerSparkSpUSDGMarketPayload).creationCode, tokens, amounts);
+    function _market() internal pure returns (MarketParams memory) {
+        return MarketParams(LOAN_TOKEN, SPUSDG, ORACLE_SPUSDG, IRM, LLTV);
     }
 
     function _payloadReport() internal view returns (XLayerSparkSpUSDGMarketPayload.Report memory) {
@@ -92,11 +120,21 @@ contract XLayerSparkSpUSDGMarketPayloadTest is XLayerSparkSpUSDGMarketPayloadTes
         );
     }
 
-    function test_seedBorrowSentToRecipient() public view {
-        assertEq(
-            IERC20TestLike(LOAN_TOKEN).balanceOf(SEED_BORROW_RECIPIENT) - recipientBalanceBefore,
-            MARKET_SEED_BORROW
+    // The seed takes 1 USDC and its borrow comes back with the refund; the spUSDG collateral is
+    // minted from USDG.
+    function test_fundingUsed() public view {
+        assertEq(fundingUsed[0], MARKET_SEED_SUPPLY - MARKET_SEED_BORROW);
+
+        assertApproxEqAbs(
+            fundingUsed[1],
+            IERC4626MinimalLike(SPUSDG).convertToAssets(_collateralFor(ORACLE_SPUSDG, MARKET_SEED_COLLATERAL_VALUE)),
+            1
         );
+
+        // The supply is paid before the borrow returns, so the margin is over the whole supply.
+        assertGe(fundingAmounts[0], 2 * MARKET_SEED_SUPPLY);
+
+        _assertFundingMargin(2);
     }
 
     function test_payloadKeepsNoFunds() public view {
@@ -177,22 +215,29 @@ contract XLayerSparkSpUSDGMarketPayloadEdgeCasesTest is XLayerSparkSpUSDGMarketP
         assertTrue(_payloadReport().marketSeeded);
     }
 
-    // After the live seeding the oracle and market exist with supply: the payload needs no funding,
-    // reuses both and seeds nothing.
+    // After the live seeding the oracle and market exist with supply: the payload reuses both,
+    // seeds nothing and refunds all of its funding.
     function test_reusesLiveOracleAndMarket() public {
         vm.createSelectFork(XLAYER_RPC_URL, BLOCK_AFTER_LIVE);
-
-        ( , uint256[] memory amounts ) = _seedFunding(COLLATERAL_BUFFER_BPS);
-
-        assertEq(amounts[0], 0);
-        assertEq(amounts[1], 0);
 
         _deploy();
 
         assertEq(_payloadReport().marketId, LIVE_MARKET_ID);
         assertFalse(_payloadReport().marketSeeded);
 
-        assertEq(IERC20TestLike(LOAN_TOKEN).balanceOf(SEED_BORROW_RECIPIENT), recipientBalanceBefore);
+        assertEq(fundingUsed[0], 0);
+        assertEq(fundingUsed[1], 0);
+    }
+
+    // What the payload uses of each token is needed in full: one unit less and it reverts.
+    function test_revertsWhenShortOfAnyToken() public {
+        bytes memory creationCode = type(XLayerSparkSpUSDGMarketPayload).creationCode;
+
+        ( address[] memory tokens, uint256[] memory amounts ) = new Deploy().funding();
+
+        uint256[] memory used = _measureFundingUsed(creationCode, tokens, amounts, REFUND_RECIPIENT);
+
+        _assertRevertsWhenShort(creationCode, tokens, amounts, used);
     }
 
 }

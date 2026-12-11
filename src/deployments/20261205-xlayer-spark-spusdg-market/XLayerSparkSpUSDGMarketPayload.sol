@@ -8,11 +8,21 @@ import { MarketParams } from "../../interfaces/IMorphoLike.sol";
 import { MorphoVaultV2PayloadBase } from "../../MorphoVaultV2PayloadBase.sol";
 
 /**
- * @title  XLayerSparkSpUSDGMarketConfig
- * @notice Everything specific to this market: addresses, oracle, seeds and the seed funding. The
- *         payload, Deploy.s.sol and the tests all read it from here.
+ * @title  XLayerSparkSpUSDGMarketPayload
+ * @notice One-shot payload that creates and seeds the X Layer Morpho Blue market lending USDC
+ *         against spUSDG at 94.5%, with the factory oracle it needs. It holds no role on any vault:
+ *         adding the market to a vault is a separate, timelocked curator change (the caps).
+ *         The same payload shape splits market setup off a new vault's deployment when that
+ *         deployment would exceed the per-transaction gas cap: run it first, and the vault
+ *         payload then finds its market seeded and leaves it as it is.
+ * @dev    The seed is paid from tokens held by this contract, so the deployer transfers USDC and
+ *         USDG to the payload's deterministic address before deploying it (Deploy.s.sol). The seed
+ *         takes exactly what it needs; the rest and the seed borrow go to REFUND_RECIPIENT. The
+ *         borrow position stays with this contract.
+ *         Reproduces the 3-transaction SpUSDGMarketSeeder in spark-spell-pipeline
+ *         cycles/20261210-xlayer-usdc-vault-onboard-spusdg/market-seed, run on 2026-12-05.
  */
-abstract contract XLayerSparkSpUSDGMarketConfig is MorphoVaultV2PayloadBase {
+contract XLayerSparkSpUSDGMarketPayload is MorphoVaultV2PayloadBase {
 
     /**********************************************************************************************/
     /*** Morpho on X Layer. Not in spark-address-registry yet: hard-coded until they are added.   ***/
@@ -50,48 +60,17 @@ abstract contract XLayerSparkSpUSDGMarketConfig is MorphoVaultV2PayloadBase {
     uint256 internal constant MARKET_SEED_BORROW           = 0.9e6;
     uint256 internal constant MARKET_SEED_COLLATERAL_VALUE = 1.8e6;
 
-    // Receives the seed borrow, as the live seeder sent it to its owner. Placeholder: spark-ops,
-    // which funds the deployment.
-    address internal constant SEED_BORROW_RECIPIENT = 0x95293975f62eBa19CE873BcDE0f21de2Cc32f16a;
+    // Receives what the seed does not use of the funding, and the seed borrow, as the live seeder
+    // sent it to its owner. Placeholder: spark-ops, which funds the deployment.
+    address internal constant REFUND_RECIPIENT = 0x95293975f62eBa19CE873BcDE0f21de2Cc32f16a;
 
     function _market() internal pure returns (MarketParams memory) {
         return MarketParams(LOAN_TOKEN, SPUSDG, ORACLE_SPUSDG, IRM, LLTV);
     }
 
-    /**
-     * @dev The tokens the payload needs at its address before it is deployed: USDC for the supply
-     *      and USDG to mint the spUSDG collateral, plus `bufferBps` for price moves before
-     *      inclusion. Nothing if the market already has supply.
-     */
-    function _seedFunding(uint256 bufferBps) internal view returns (address[] memory tokens, uint256[] memory amounts) {
-        tokens  = new address[](2);
-        amounts = new uint256[](2);
-
-        ( tokens[0], tokens[1] ) = ( LOAN_TOKEN, XLayer.USDG );
-
-        if (!_needsSeed(MORPHO, _market())) return ( tokens, amounts );
-
-        amounts[0] = MARKET_SEED_SUPPLY;
-        amounts[1] = _withBuffer(_vaultCollateralAssets(SPUSDG, ORACLE_SPUSDG, MARKET_SEED_COLLATERAL_VALUE), bufferBps);
-    }
-
-}
-
-/**
- * @title  XLayerSparkSpUSDGMarketPayload
- * @notice One-shot payload that creates and seeds the X Layer Morpho Blue market lending USDC
- *         against spUSDG at 94.5%, with the factory oracle it needs. It holds no role on any vault:
- *         adding the market to a vault is a separate, timelocked curator change (the caps).
- *         The same payload shape splits market setup off a new vault's deployment when that
- *         deployment would exceed the per-transaction gas cap: run it first, and the vault
- *         payload then finds its market seeded and leaves it as it is.
- * @dev    The seed is paid from tokens held by this contract, so the deployer transfers USDC and
- *         USDG to the payload's deterministic address before deploying it (Deploy.s.sol). The seed
- *         borrow goes to SEED_BORROW_RECIPIENT; the borrow position stays with this contract.
- *         Reproduces the 3-transaction SpUSDGMarketSeeder in spark-spell-pipeline
- *         cycles/20261210-xlayer-usdc-vault-onboard-spusdg/market-seed, run on 2026-12-05.
- */
-contract XLayerSparkSpUSDGMarketPayload is XLayerSparkSpUSDGMarketConfig {
+    /**********************************************************************************************/
+    /*** Deployment                                                                             ***/
+    /**********************************************************************************************/
 
     struct Report {
         address oracle;
@@ -112,21 +91,25 @@ contract XLayerSparkSpUSDGMarketPayload is XLayerSparkSpUSDGMarketConfig {
 
         _checkVaultOracle(ORACLE_FACTORY, ORACLE_SPUSDG, SPUSDG, ORACLE_SPUSDG_SAMPLE);
 
-        // Step 1: Market. If it has no supply it is seeded, with spUSDG minted from all the USDG
-        //         the payload holds; a market someone else seeded is used as it is.
+        // Step 1: Market. If it has no supply it is seeded, with exactly the seed's spUSDG minted
+        //         from USDG; a market someone else seeded is used as it is.
 
         MarketParams memory market = _market();
 
-        if (_needsSeed(MORPHO, market)) _depositAllInto(SPUSDG);
+        if (_needsSeed(MORPHO, market)) {
+            _mintShares(SPUSDG, _collateralFor(ORACLE_SPUSDG, MARKET_SEED_COLLATERAL_VALUE));
+        }
 
         _report.marketId     = _marketId(market);
         _report.marketSeeded = _createAndSeedMarket(
             MORPHO, market, MARKET_SEED_SUPPLY, MARKET_SEED_BORROW, MARKET_SEED_COLLATERAL_VALUE
         );
 
-        // The seed borrow, with no vault seed to absorb it
+        // Step 2: Refund every funding token, the seed borrow included, and any minted share left over
 
-        _transferAll(LOAN_TOKEN, SEED_BORROW_RECIPIENT);
+        _transferAll(LOAN_TOKEN,  REFUND_RECIPIENT);
+        _transferAll(XLayer.USDG, REFUND_RECIPIENT);
+        _transferAll(SPUSDG,      REFUND_RECIPIENT);
     }
 
     function report() external view returns (Report memory) {

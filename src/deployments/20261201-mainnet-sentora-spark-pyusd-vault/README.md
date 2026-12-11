@@ -16,13 +16,13 @@ A sample deployment that reproduces the Sentora x Spark PYUSD vault (GOV-380) as
    - a 0.01% force-deallocate penalty;
    - caps of 50M on WETH, WBTC and cbBTC, and 5M on weETH;
    - `maxRate`.
-4. **Vault seed:** the PYUSD left over, exactly 1 PYUSD.
+4. **Vault seed and refund:** exactly 1 PYUSD to `0xdEaD`. What is left of PYUSD and the four collaterals goes to `REFUND_RECIPIENT`, a placeholder set to spark-ops.
 5. **Locks:** the Sky Atlas timelocks and abdications, 7d and 3d.
 6. **Handover:** four sentinels, then the curator Safe, and the Spark proxy as owner.
 
 ## Limits
 
-Initcode is 10,894 bytes and runtime code is 549 bytes. Gas is estimated at 11–12M from the pipeline's simulation, under the 16,777,216 cap. `test_fitsTransactionLimits` asserts it.
+Initcode is 11,431 bytes and runtime code is 549 bytes. Gas is estimated at 11–12M from the pipeline's simulation, under the 16,777,216 cap. `test_fitsTransactionLimits` asserts it.
 
 ## Run
 
@@ -34,13 +34,13 @@ forge test --match-path 'src/deployments/20261201-mainnet-sentora-spark-pyusd-va
 forge script src/deployments/20261201-mainnet-sentora-spark-pyusd-vault/Deploy.s.sol:Deploy --rpc-url mainnet --broadcast --slow
 ```
 
-The tests fork Ethereum at block 26,539,400, before the live deployment. At that block the deployer needs:
-- 1.3 PYUSD;
-- WETH, WBTC and weETH worth about 2 PYUSD each.
+The tests fork Ethereum at block 26,539,400, before the live deployment. `Deploy.funding()` sends 5 PYUSD, 0.005 WETH, 15,000 sat each of WBTC and cbBTC, and 0.005 weETH. At that block the payload keeps:
+- 1.3 PYUSD net;
+- WETH, WBTC and weETH worth exactly 1.8 PYUSD each by their market oracles.
 
-The cbBTC market already has supply, so it needs no seed.
+The cbBTC market already has supply, so all of its cbBTC is refunded. `test_fundingUsed` checks these amounts and a margin of at least 3×.
 
-`EthereumSentoraSparkPYUSDVaultPayloadLiveTest` forks at block 26,539,700, after the live vault (`0x5c08…7316`, adapter `0xD26d…3429`) was handed to the Spark Proxy at block 26,539,626. There it deploys the payload, which finds all four markets seeded and needs only the 1 PYUSD vault seed. `test_matchesLiveVault` then compares every setting, role and cap with the live vault.
+`EthereumSentoraSparkPYUSDVaultPayloadLiveTest` forks at block 26,539,700, after the live vault (`0x5c08…7316`, adapter `0xD26d…3429`) was handed to the Spark Proxy at block 26,539,626. There it deploys the payload, which finds all four markets seeded and keeps only the 1 PYUSD vault seed. `test_matchesLiveVault` then compares every setting, role and cap with the live vault.
 
 `test_liquidityLayerOnboarding` applies what the December 17, 2026 spell does after the handover: 10M PYUSD of deposits refilling at 100M a day, unlimited withdrawals, and at most 3 PYUSD per share. It then deposits and withdraws through the Liquidity Layer controller.
 

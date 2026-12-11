@@ -17,16 +17,72 @@ import { IERC4626MinimalLike } from "../../MorphoVaultV2PayloadBase.sol";
 
 import { IERC20TestLike, MorphoVaultV2PayloadTestBase } from "../../MorphoVaultV2TestBase.t.sol";
 
-import {
-    XLayerSparkBlueChipUSDCVaultConfig,
-    XLayerSparkBlueChipUSDCVaultPayload
-} from "./XLayerSparkBlueChipUSDCVaultPayload.sol";
+import { Deploy } from "./Deploy.s.sol";
 
-abstract contract XLayerSparkBlueChipUSDCVaultPayloadTestBase is MorphoVaultV2PayloadTestBase, XLayerSparkBlueChipUSDCVaultConfig {
+import { XLayerSparkBlueChipUSDCVaultPayload } from "./XLayerSparkBlueChipUSDCVaultPayload.sol";
+
+abstract contract XLayerSparkBlueChipUSDCVaultPayloadTestBase is MorphoVaultV2PayloadTestBase {
 
     string internal constant XLAYER_RPC_URL = "https://rpc.xlayer.tech";
 
-    uint256 internal constant COLLATERAL_BUFFER_BPS = 1_000;
+    /**********************************************************************************************/
+    /*** The expected deployment, written out here independently of the payload                ***/
+    /**********************************************************************************************/
+
+    address internal constant MORPHO           = 0xeb00C490E888286357dC5B0a35D37D9260D11Ab5;
+    address internal constant IRM              = 0x5688FF1aBC4089cB69dC0F56727E696A49D77E24;
+    address internal constant VAULT_FACTORY    = 0x63D6eAc0d16D57dd131D9023ADb060277d3237d7;
+    address internal constant ADAPTER_FACTORY  = 0xDD0FC0c74bd89A9C6623202473E75CbF472b33A4;
+    address internal constant ADAPTER_REGISTRY = 0xe9F2A824Eb33B97D0F7b3266A569d71342104829;
+    address internal constant ORACLE_FACTORY   = 0x625Eb26d759ef8077202d4a5A63098B4B28616Db;
+
+    address internal constant ASSET  = XLayer.USDC;
+    address internal constant SPUSDC = XLayer.SPARK_VAULT_V2_SPUSDC;
+    address internal constant SPUSDG = 0x79fa5824C20a769639d5F80A0B16ad29fF226Dfc;
+    address internal constant XBTC   = 0xb7C00000bcDEeF966b20B3D884B98E64d2b06b4f;
+
+    string  internal constant VAULT_NAME   = "Spark Blue Chip USDC";
+    string  internal constant VAULT_SYMBOL = "sparkUSDCbc";
+    bytes32 internal constant VAULT_SALT   = keccak256("spark.xlayer.sparkBlueChipUSDCVault");
+
+    address internal constant OWNER   = 0xCF5af6F53ceC74B791cb4182aC778ca9CD323510;  // Spark Executor
+    address internal constant CURATOR = 0x0f963A8A8c01042B69054e787E5763ABbB0646A3;
+
+    address internal constant ALLOCATOR_RELAYER = 0x8a25A24EDE9482C4Fc0738F99611BE58F1c839AB;
+    address internal constant ALLOCATOR_PAU     = 0x79b4055Eda153f739B5EA63C9B647c1a095059f5;  // spUSDC PAU Administered Agent
+
+    address internal constant SENTINEL_SOTER = 0xf5748bBeFa17505b2F7222B23ae11584932C908B;
+    address internal constant SENTINEL_SPARK = 0x50c770E6dC6CfdEE33509273FA9a215bfAffF9B2;
+
+    uint256 internal constant PERFORMANCE_FEE           = 0.1e18;
+    address internal constant PERFORMANCE_FEE_RECIPIENT = 0xe6D5d041Fc5e7fDD0A53C13e78a1cc7e4ffCb667;  // spUSDC PAU ALM proxy
+    uint256 internal constant MANAGEMENT_FEE            = 0;
+    address internal constant MANAGEMENT_FEE_RECIPIENT  = 0xe6D5d041Fc5e7fDD0A53C13e78a1cc7e4ffCb667;
+
+    uint256 internal constant MAX_RATE             = 63_419_583_967;  // 200% APR, per second
+    uint256 internal constant ADAPTER_ABSOLUTE_CAP = type(uint128).max;
+
+    uint256 internal constant MARKET_SEED_SUPPLY           = 1e6;
+    uint256 internal constant MARKET_SEED_BORROW           = 0.9e6;
+    uint256 internal constant MARKET_SEED_COLLATERAL_VALUE = 1.8e6;
+    uint256 internal constant VAULT_SEED_ASSETS            = 1e6;
+
+    address internal constant REFUND_RECIPIENT = 0x95293975f62eBa19CE873BcDE0f21de2Cc32f16a;  // spark-ops
+
+    address internal constant ORACLE_SPUSDC = 0xDe060edE08aDf62E923ef5861dBA115520980a5D;
+    address internal constant ORACLE_XBTC   = 0x0ADB0ed5404025f4542ffB1c1Ef2693a27b727F6;
+    address internal constant ORACLE_SPUSDG = 0xAB23A425329b4885cA9D2fE5537b9C36E5aEdA2B;
+
+    uint256 internal constant ORACLE_SPUSDG_SAMPLE = 1e18;
+    bytes32 internal constant ORACLE_SPUSDG_SALT   = bytes32(0);
+
+    uint256 internal constant SPUSDC_MARKET = 0;
+    uint256 internal constant XBTC_MARKET   = 1;
+    uint256 internal constant SPUSDG_MARKET = 2;
+
+    uint256 internal constant SPUSDC_CAP = 100_000_000e6;
+    uint256 internal constant XBTC_CAP   =  10_000_000e6;
+    uint256 internal constant SPUSDG_CAP = 100_000_000e6;
 
     // The live vault, for comparing configuration.
     address internal constant LIVE_VAULT   = 0xDb6C283f8026a2D1D69b90464011baFB0A1090F4;
@@ -48,10 +104,11 @@ abstract contract XLayerSparkBlueChipUSDCVaultPayloadTestBase is MorphoVaultV2Pa
         vm.label(CURATOR, "curator");
     }
 
+    // Funded as Deploy.s.sol funds it.
     function _deploy() internal {
-        ( address[] memory tokens, uint256[] memory amounts ) = _seedFunding(COLLATERAL_BUFFER_BPS);
+        ( address[] memory tokens, uint256[] memory amounts ) = new Deploy().funding();
 
-        _deployFunded(type(XLayerSparkBlueChipUSDCVaultPayload).creationCode, tokens, amounts);
+        _deployFundedAndMeasure(type(XLayerSparkBlueChipUSDCVaultPayload).creationCode, tokens, amounts, REFUND_RECIPIENT);
 
         XLayerSparkBlueChipUSDCVaultPayload.Report memory report =
             XLayerSparkBlueChipUSDCVaultPayload(deploymentPayload).report();
@@ -64,7 +121,11 @@ abstract contract XLayerSparkBlueChipUSDCVaultPayloadTestBase is MorphoVaultV2Pa
     }
 
     function _market(uint256 i) internal pure returns (MarketParams memory) {
-        return _marketParams()[i];
+        address[3] memory collateral = [ SPUSDC,        XBTC,        SPUSDG        ];
+        address[3] memory oracle     = [ ORACLE_SPUSDC, ORACLE_XBTC, ORACLE_SPUSDG ];
+        uint256[3] memory lltv       = [ uint256(0.965e18), 0.86e18, 0.945e18 ];
+
+        return MarketParams(ASSET, collateral[i], oracle[i], IRM, lltv[i]);
     }
 
 }
@@ -130,7 +191,7 @@ contract XLayerSparkBlueChipUSDCVaultPayloadTest is XLayerSparkBlueChipUSDCVault
         // Governance, the curator and the spUSDC PAU proxy, which receives the fees, hold no other role.
         _assertNotAllocatorOrSentinel(vault, OWNER);
         _assertNotAllocatorOrSentinel(vault, CURATOR);
-        _assertNotAllocatorOrSentinel(vault, XLayer.SPUSDC_PAU_ALM_PROXY);
+        _assertNotAllocatorOrSentinel(vault, PERFORMANCE_FEE_RECIPIENT);
     }
 
     function test_payloadKeepsNoRoleOrFunds() public view {
@@ -139,7 +200,7 @@ contract XLayerSparkBlueChipUSDCVaultPayloadTest is XLayerSparkBlueChipUSDCVault
         address[] memory tokens = new address[](5);
 
         ( tokens[0], tokens[1], tokens[2], tokens[3], tokens[4] ) =
-            ( ASSET, XBTC, XLayer.USDG, SPUSDG, XLayer.SPARK_VAULT_V2_SPUSDC );
+            ( ASSET, XBTC, XLayer.USDG, SPUSDG, SPUSDC );
 
         _assertNoBalances(deploymentPayload, tokens);
     }
@@ -175,9 +236,22 @@ contract XLayerSparkBlueChipUSDCVaultPayloadTest is XLayerSparkBlueChipUSDCVault
     }
 
     function test_vaultSeed() public view {
-        _assertVaultSeed(vault, VAULT_SEED_MIN_ASSETS);
+        _assertVaultSeed(vault, VAULT_SEED_ASSETS);
+    }
 
-        assertEq(IVaultV2Like(vault).totalAssets(), VAULT_SEED_MIN_ASSETS);
+    // Only the spUSDG market is seeded: it takes 1 USDC and its borrow returns 0.9, and the vault
+    // seed takes 1. The spUSDG collateral is minted from USDG; spUSDC and xBTC take none.
+    function test_fundingUsed() public view {
+        assertEq(fundingUsed[0], MARKET_SEED_SUPPLY - MARKET_SEED_BORROW + VAULT_SEED_ASSETS);
+        assertEq(fundingUsed[1], 0);
+
+        assertApproxEqAbs(
+            fundingUsed[2],
+            IERC4626MinimalLike(SPUSDG).convertToAssets(_collateralFor(ORACLE_SPUSDG, MARKET_SEED_COLLATERAL_VALUE)),
+            1
+        );
+
+        _assertFundingMargin(2);
     }
 
     // Every setting matches the live vault as of the fork block. The payload also sets up front
@@ -252,7 +326,7 @@ contract XLayerSparkBlueChipUSDCVaultPayloadEdgeCasesTest is XLayerSparkBlueChip
 
         _assertRoleEvents(logs, vault, SET_IS_SENTINEL_TOPIC, sentinels, sentinel);
 
-        _assertOnlySeedMint(logs, vault, VAULT_SEED_MIN_ASSETS * 1e12);
+        _assertOnlySeedMint(logs, vault, VAULT_SEED_ASSETS * 1e12);
     }
 
     // Without the seeds at its address the whole deployment reverts, including the oracle creation.
@@ -263,18 +337,15 @@ contract XLayerSparkBlueChipUSDCVaultPayloadEdgeCasesTest is XLayerSparkBlueChip
         assertEq(ORACLE_SPUSDG.code.length, 0, "oracle created by a reverted deployment");
     }
 
-    function test_revertsWhenVaultSeedMissing() public {
-        address predicted = _nextCreateAddress();
+    // What the payload uses of each token is needed in full: one unit less and it reverts.
+    function test_revertsWhenShortOfAnyToken() public {
+        bytes memory creationCode = type(XLayerSparkBlueChipUSDCVaultPayload).creationCode;
 
-        ( address[] memory tokens, uint256[] memory amounts ) = _seedFunding(COLLATERAL_BUFFER_BPS);
+        ( address[] memory tokens, uint256[] memory amounts ) = new Deploy().funding();
 
-        _fund(predicted, tokens, amounts);
+        uint256[] memory used = _measureFundingUsed(creationCode, tokens, amounts, REFUND_RECIPIENT);
 
-        // One unit short: the market seed still succeeds, then the vault seed check fails.
-        deal(ASSET, predicted, IERC20TestLike(ASSET).balanceOf(predicted) - 1);
-
-        vm.expectRevert("MorphoVaultV2PayloadBase/vault-seed-not-funded");
-        new XLayerSparkBlueChipUSDCVaultPayload();
+        _assertRevertsWhenShort(creationCode, tokens, amounts, used);
     }
 
     // Anyone can create the spUSDG oracle first with the same inputs: it lands at the same address

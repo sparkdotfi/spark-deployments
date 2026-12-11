@@ -11,14 +11,59 @@ import { IVaultV2Like } from "../../interfaces/IMorphoVaultV2Like.sol";
 
 import { IERC20TestLike, MorphoVaultV2PayloadTestBase } from "../../MorphoVaultV2TestBase.t.sol";
 
-import {
-    EthereumSentoraSparkPYUSDVaultConfig,
-    EthereumSentoraSparkPYUSDVaultPayload
-} from "./EthereumSentoraSparkPYUSDVaultPayload.sol";
+import { Deploy } from "./Deploy.s.sol";
 
-abstract contract EthereumSentoraSparkPYUSDVaultPayloadTestBase is MorphoVaultV2PayloadTestBase, EthereumSentoraSparkPYUSDVaultConfig {
+import { EthereumSentoraSparkPYUSDVaultPayload } from "./EthereumSentoraSparkPYUSDVaultPayload.sol";
 
-    uint256 internal constant COLLATERAL_BUFFER_BPS = 1_000;
+abstract contract EthereumSentoraSparkPYUSDVaultPayloadTestBase is MorphoVaultV2PayloadTestBase {
+
+    /**********************************************************************************************/
+    /*** The expected deployment, written out here independently of the payload                ***/
+    /**********************************************************************************************/
+
+    address internal constant MORPHO           = Ethereum.MORPHO;
+    address internal constant IRM              = Ethereum.MORPHO_DEFAULT_IRM;
+    address internal constant VAULT_FACTORY    = Ethereum.MORPHO_VAULT_V2_FACTORY;
+    address internal constant ADAPTER_FACTORY  = Ethereum.MORPHO_MARKET_V1_ADAPTER_V2_FACTORY;
+    address internal constant ADAPTER_REGISTRY = Ethereum.MORPHO_VAULT_V2_ADAPTER_REGISTRY;
+
+    address internal constant ASSET = Ethereum.PYUSD;
+
+    string  internal constant VAULT_NAME   = "Sentora x Spark PYUSD";
+    string  internal constant VAULT_SYMBOL = "sxsPYUSD";
+    bytes32 internal constant VAULT_SALT   = keccak256("spark.eth.sentoraSparkPYUSDVault");
+
+    address internal constant OWNER   = 0x3300f198988e4C9C63F75dF86De36421f06af8c4;  // Spark Proxy
+    address internal constant CURATOR = 0xff070333654aaE76A0A77465E4F0fd101C57c03F;  // Sentora and Soter Labs 2-of-2 Safe
+
+    address internal constant ALLOCATOR_SENTORA_SAFE = 0x9e396dE3312D373b87F9BD8763fb48184b42aac0;
+    address internal constant ALLOCATOR_SENTORA_EOA  = 0xC4Ba4e822C420452fe2BAB93211208D3CcBd79D3;
+
+    address internal constant SENTINEL_SOTER_GOVOPS = 0xf5748bBeFa17505b2F7222B23ae11584932C908B;
+    address internal constant SENTINEL_SOTER        = 0xb5bFd4883256089Dc58D962b80ab7068e71E7c80;
+    address internal constant SENTINEL_SENTORA      = 0x9e396dE3312D373b87F9BD8763fb48184b42aac0;
+    address internal constant SENTINEL_SPARK        = 0x50c770E6dC6CfdEE33509273FA9a215bfAffF9B2;
+
+    uint256 internal constant PERFORMANCE_FEE           = 0.1e18;
+    address internal constant PERFORMANCE_FEE_RECIPIENT = 0xbE6b7dCa8D5FCE23B07E0Da9b01d466b95b3EDF3;
+    uint256 internal constant MANAGEMENT_FEE            = 0;
+    address internal constant MANAGEMENT_FEE_RECIPIENT  = 0xbE6b7dCa8D5FCE23B07E0Da9b01d466b95b3EDF3;
+    uint256 internal constant FORCE_DEALLOCATE_PENALTY  = 0.0001e18;
+
+    uint256 internal constant MAX_RATE             = 63_419_583_967;  // 200% APR, per second
+    uint256 internal constant ADAPTER_ABSOLUTE_CAP = type(uint128).max;
+
+    uint256 internal constant MARKET_SEED_SUPPLY           = 1e6;
+    uint256 internal constant MARKET_SEED_BORROW           = 0.9e6;
+    uint256 internal constant MARKET_SEED_COLLATERAL_VALUE = 1.8e6;
+    uint256 internal constant VAULT_SEED_ASSETS            = 1e6;
+
+    address internal constant REFUND_RECIPIENT = 0x95293975f62eBa19CE873BcDE0f21de2Cc32f16a;  // spark-ops
+
+    address internal constant ORACLE_WETH  = 0x727c2B72d9723a3cd053962d5bB2bffcA2F9a54d;
+    address internal constant ORACLE_WBTC  = 0x09dbf9502d43445b33883837a51D06Fc9B9CdEC4;
+    address internal constant ORACLE_CBBTC = 0xA6D6950c9F177F1De7f7757FB33539e3Ec60182a;
+    address internal constant ORACLE_WEETH = 0xa3A7A3ceFee206f9d7Fe00eC3C83324ED4228411;
 
     uint256 internal constant WETH_  = 0;
     uint256 internal constant WBTC_  = 1;
@@ -39,10 +84,11 @@ abstract contract EthereumSentoraSparkPYUSDVaultPayloadTestBase is MorphoVaultV2
         vm.label(CURATOR, "curator");
     }
 
+    // Funded as Deploy.s.sol funds it.
     function _deploy() internal {
-        ( address[] memory tokens, uint256[] memory amounts ) = _seedFunding(COLLATERAL_BUFFER_BPS);
+        ( address[] memory tokens, uint256[] memory amounts ) = new Deploy().funding();
 
-        _deployFunded(type(EthereumSentoraSparkPYUSDVaultPayload).creationCode, tokens, amounts);
+        _deployFundedAndMeasure(type(EthereumSentoraSparkPYUSDVaultPayload).creationCode, tokens, amounts, REFUND_RECIPIENT);
 
         EthereumSentoraSparkPYUSDVaultPayload.Report memory report =
             EthereumSentoraSparkPYUSDVaultPayload(deploymentPayload).report();
@@ -55,7 +101,11 @@ abstract contract EthereumSentoraSparkPYUSDVaultPayloadTestBase is MorphoVaultV2
     }
 
     function _market(uint256 i) internal pure returns (MarketParams memory) {
-        return _marketParams()[i];
+        address[4] memory collateral = [ Ethereum.WETH, Ethereum.WBTC, Ethereum.CBBTC, Ethereum.WEETH ];
+        address[4] memory oracle     = [ ORACLE_WETH,   ORACLE_WBTC,   ORACLE_CBBTC,   ORACLE_WEETH   ];
+        uint256[4] memory lltv       = [ uint256(0.86e18), 0.86e18, 0.86e18, 0.77e18 ];
+
+        return MarketParams(ASSET, collateral[i], oracle[i], IRM, lltv[i]);
     }
 
 }
@@ -129,9 +179,7 @@ contract EthereumSentoraSparkPYUSDVaultPayloadTest is EthereumSentoraSparkPYUSDV
     function test_payloadKeepsNoRoleOrFunds() public view {
         _assertNoVaultRole(vault, deploymentPayload);
 
-        ( address[] memory tokens, ) = _seedFunding(0);
-
-        _assertNoBalances(deploymentPayload, tokens);
+        _assertNoBalances(deploymentPayload, fundingTokens);
     }
 
     function test_configuration() public view {
@@ -166,9 +214,20 @@ contract EthereumSentoraSparkPYUSDVaultPayloadTest is EthereumSentoraSparkPYUSDV
     }
 
     function test_vaultSeed() public view {
-        _assertVaultSeed(vault, VAULT_SEED_MIN_ASSETS);
+        _assertVaultSeed(vault, VAULT_SEED_ASSETS);
+    }
 
-        assertEq(IVaultV2Like(vault).totalAssets(), VAULT_SEED_MIN_ASSETS);
+    // Three markets seeded: each takes 1 PYUSD and its borrow returns 0.9, and the vault seed takes 1.
+    // The collateral is exactly what the oracle asks for; cbBTC, already seeded, takes none.
+    function test_fundingUsed() public view {
+        assertEq(fundingUsed[0], 3 * (MARKET_SEED_SUPPLY - MARKET_SEED_BORROW) + VAULT_SEED_ASSETS);
+
+        assertEq(fundingUsed[1], _collateralFor(ORACLE_WETH,  MARKET_SEED_COLLATERAL_VALUE));
+        assertEq(fundingUsed[2], _collateralFor(ORACLE_WBTC,  MARKET_SEED_COLLATERAL_VALUE));
+        assertEq(fundingUsed[3], 0);
+        assertEq(fundingUsed[4], _collateralFor(ORACLE_WEETH, MARKET_SEED_COLLATERAL_VALUE));
+
+        _assertFundingMargin(3);
     }
 
     function test_curatorChangesWaitForTimelock() public {
@@ -252,18 +311,15 @@ contract EthereumSentoraSparkPYUSDVaultPayloadEdgeCasesTest is EthereumSentoraSp
         assertEq(lastUpdate, 0, "market created by a reverted deployment");
     }
 
-    function test_revertsWhenVaultSeedMissing() public {
-        address predicted = _nextCreateAddress();
+    // What the payload uses of each token is needed in full: one unit less and it reverts.
+    function test_revertsWhenShortOfAnyToken() public {
+        bytes memory creationCode = type(EthereumSentoraSparkPYUSDVaultPayload).creationCode;
 
-        ( address[] memory tokens, uint256[] memory amounts ) = _seedFunding(COLLATERAL_BUFFER_BPS);
+        ( address[] memory tokens, uint256[] memory amounts ) = new Deploy().funding();
 
-        _fund(predicted, tokens, amounts);
+        uint256[] memory used = _measureFundingUsed(creationCode, tokens, amounts, REFUND_RECIPIENT);
 
-        // One unit short: every market seed still succeeds, then the vault seed check fails.
-        deal(ASSET, predicted, IERC20TestLike(ASSET).balanceOf(predicted) - 1);
-
-        vm.expectRevert("MorphoVaultV2PayloadBase/vault-seed-not-funded");
-        new EthereumSentoraSparkPYUSDVaultPayload();
+        _assertRevertsWhenShort(creationCode, tokens, amounts, used);
     }
 
     // Anyone can create and seed a market before the payload lands; the payload then uses it as it is.
@@ -336,7 +392,8 @@ contract EthereumSentoraSparkPYUSDVaultPayloadLiveTest is EthereumSentoraSparkPY
         _assertMarketCaps(LIVE_VAULT, LIVE_ADAPTER, _market(WEETH_),  5_000_000e6);
     }
 
-    // Deployed after the live vault, the payload seeds no market and needs only the vault seed.
+    // Deployed after the live vault, the payload seeds no market, uses only the vault seed and
+    // refunds the rest.
     function test_reusesLiveMarkets() public view {
         EthereumSentoraSparkPYUSDVaultPayload.Report memory report =
             EthereumSentoraSparkPYUSDVaultPayload(deploymentPayload).report();
@@ -346,13 +403,11 @@ contract EthereumSentoraSparkPYUSDVaultPayloadLiveTest is EthereumSentoraSparkPY
             assertFalse(report.marketSeeded[i]);
         }
 
-        ( address[] memory tokens, uint256[] memory amounts ) = _seedFunding(0);
-
-        for (uint256 i; i < tokens.length; ++i) {
-            assertEq(amounts[i], tokens[i] == ASSET ? VAULT_SEED_MIN_ASSETS : 0);
+        for (uint256 i; i < fundingTokens.length; ++i) {
+            assertEq(fundingUsed[i], fundingTokens[i] == ASSET ? VAULT_SEED_ASSETS : 0);
         }
 
-        _assertVaultSeed(vault, VAULT_SEED_MIN_ASSETS);
+        _assertVaultSeed(vault, VAULT_SEED_ASSETS);
     }
 
 }

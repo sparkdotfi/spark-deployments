@@ -51,9 +51,12 @@ interface IERC4626MinimalLike {
  *           3. owner settings: `setCurator(address(this))`, `setName`, `setSymbol`;
  *           4. curator settings, while every timelock is 0;
  *           5. allocator settings, with the payload as a temporary allocator;
- *           6. `_seedVault`;
+ *           6. `_seedVault`, then `_transferAll` to refund what is left of each funding token;
  *           7. `_lockAdapter`, `_lockVault`;
  *           8. sentinels, then `_handOver`.
+ *         The deployer funds the payload's address with generous fixed amounts before deploying it.
+ *         Every seed takes exactly what it needs at execution prices, and the rest is refunded, so
+ *         the funding needs no calculation off-chain and an overfunded payload loses nothing.
  * @dev    A helper keeps the rules of its own step: a fee recipient before its fee, a relative cap
  *         with every absolute cap, abdications before `abdicate`'s timelock and each contract's
  *         `increaseTimelock` last, and the owner handed over last. Calling steps out of order mostly
@@ -76,8 +79,6 @@ abstract contract MorphoVaultV2PayloadBase {
 
     // Morpho Blue prices collateral in loan tokens scaled by 1e36.
     uint256 internal constant ORACLE_PRICE_SCALE = 1e36;
-
-    uint256 internal constant BPS = 10_000;
 
     /**********************************************************************************************/
     /*** Step 1: Oracles                                                                        ***/
@@ -194,11 +195,11 @@ abstract contract MorphoVaultV2PayloadBase {
 
     /**
      * @dev Creates `marketParams` on Morpho Blue if it does not exist. If it has no supply, seeds it:
-     *      supplies `supplyAssets` on behalf of `DEAD`, posts this contract's whole balance of the
-     *      collateral token (at least `collateralValue` worth, in loan tokens, at the oracle price)
-     *      and borrows `borrowAssets` to this contract. The borrow gives the market a utilization,
-     *      so the AdaptiveCurveIrm rate does not decay from an empty market. The seed position stays
-     *      with this contract, which holds no role afterwards.
+     *      supplies `supplyAssets` on behalf of `DEAD`, posts exactly `collateralValue` worth of
+     *      collateral (in loan tokens, at the oracle price now) and borrows `borrowAssets` to this
+     *      contract. The borrow gives the market a utilization, so the AdaptiveCurveIrm rate does
+     *      not decay from an empty market. The seed position stays with this contract, which holds
+     *      no role afterwards.
      *      A market that already has supply is used as it is, so a market created or seeded by
      *      someone else beforehand cannot block the payload.
      * @return seeded Whether this call seeded the market.
@@ -221,10 +222,10 @@ abstract contract MorphoVaultV2PayloadBase {
         _approve(marketParams.loanToken, morpho, supplyAssets);
         IMorphoLike(morpho).supply(marketParams, supplyAssets, 0, DEAD, "");
 
-        uint256 collateral = IERC20MinimalLike(marketParams.collateralToken).balanceOf(address(this));
+        uint256 collateral = _collateralFor(marketParams.oracle, collateralValue);
 
         require(
-            collateral >= _collateralFor(marketParams.oracle, collateralValue),
+            IERC20MinimalLike(marketParams.collateralToken).balanceOf(address(this)) >= collateral,
             "MorphoVaultV2PayloadBase/seed-collateral-not-funded"
         );
 
@@ -237,8 +238,8 @@ abstract contract MorphoVaultV2PayloadBase {
 
     /**
      * @dev For a market whose collateral is an ERC4626 vault: mints exactly `shares`, paying the
-     *      vault's asset. Use it when that asset is also the loan token, so the deposit takes only
-     *      what the seed needs and the rest stays for the market supplies and the vault seed.
+     *      vault's asset, so the seed takes only what it needs. Call it only when the market needs
+     *      a seed (`_needsSeed`), with `_collateralFor(oracle, collateralValue)` shares.
      */
     function _mintShares(address vault, uint256 shares) internal {
         address asset = IERC4626MinimalLike(vault).asset();
@@ -247,54 +248,11 @@ abstract contract MorphoVaultV2PayloadBase {
         IERC4626MinimalLike(vault).mint(shares, address(this));
     }
 
-    /**
-     * @dev For a market whose collateral is an ERC4626 vault: deposits this contract's whole balance
-     *      of the vault's asset, if any. Use it when that asset is used for nothing else, so any
-     *      funding buffer becomes extra seed collateral.
-     */
-    function _depositAllInto(address vault) internal {
-        address asset   = IERC4626MinimalLike(vault).asset();
-        uint256 balance = IERC20MinimalLike(asset).balanceOf(address(this));
-
-        if (balance == 0) return;
-
-        _approve(asset, vault, balance);
-        IERC4626MinimalLike(vault).deposit(balance, address(this));
-    }
-
     // Collateral worth `value` loan tokens at the oracle price, rounded up.
     function _collateralFor(address oracle, uint256 value) internal view returns (uint256) {
         uint256 price = IMorphoOracleLike(oracle).price();
 
         return (value * ORACLE_PRICE_SCALE + price - 1) / price;
-    }
-
-    /**********************************************************************************************/
-    /*** Step 1: Seed funding, read by the deploy script before the payload exists              ***/
-    /**********************************************************************************************/
-
-    /**
-     * @dev The `vault` asset needed to mint collateral worth `value` loan tokens. Before a
-     *      `convertToAssets` oracle exists, prices shares as it will: `value` worth of assets, with
-     *      the asset read 1:1 as the loan token.
-     */
-    function _vaultCollateralAssets(address vault, address oracle, uint256 value) internal view returns (uint256) {
-        uint256 shares;
-
-        if (oracle.code.length != 0) {
-            shares = _collateralFor(oracle, value);
-        } else {
-            uint256 assetsPerWad = IERC4626MinimalLike(vault).convertToAssets(WAD);
-
-            shares = (value * WAD + assetsPerWad - 1) / assetsPerWad;
-        }
-
-        return IERC4626MinimalLike(vault).previewMint(shares);
-    }
-
-    // `amount` plus `bufferBps`, for price moves between funding and inclusion.
-    function _withBuffer(uint256 amount, uint256 bufferBps) internal pure returns (uint256) {
-        return amount * (BPS + bufferBps) / BPS;
     }
 
     /**********************************************************************************************/
@@ -369,16 +327,18 @@ abstract contract MorphoVaultV2PayloadBase {
     }
 
     /**********************************************************************************************/
-    /*** Step 6: Vault seed                                                                     ***/
+    /*** Step 6: Vault seed and refund                                                          ***/
     /**********************************************************************************************/
 
-    // Deposits this contract's whole balance of the vault's asset, the market seed borrows included,
-    // on behalf of `DEAD`, so none is left in the payload.
-    function _seedVault(address vault, uint256 minAssets) internal {
-        address asset  = IVaultV2Like(vault).asset();
-        uint256 assets = IERC20MinimalLike(asset).balanceOf(address(this));
+    // Deposits exactly `assets` of the vault's asset on behalf of `DEAD`. What is left, the market
+    // seed borrows included, is refunded with `_transferAll`.
+    function _seedVault(address vault, uint256 assets) internal {
+        address asset = IVaultV2Like(vault).asset();
 
-        require(assets >= minAssets, "MorphoVaultV2PayloadBase/vault-seed-not-funded");
+        require(
+            IERC20MinimalLike(asset).balanceOf(address(this)) >= assets,
+            "MorphoVaultV2PayloadBase/vault-seed-not-funded"
+        );
 
         _approve(asset, vault, assets);
         IVaultV2Like(vault).deposit(assets, DEAD);
@@ -521,8 +481,8 @@ abstract contract MorphoVaultV2PayloadBase {
     /**********************************************************************************************/
 
     /**
-     * @dev Sends this contract's whole balance of `token` to `to`, if it has any. For a payload
-     *      that seeds markets without a vault to absorb the seed borrows, so none is left behind.
+     * @dev Sends this contract's whole balance of `token` to `to`, if it has any. Refunds what the
+     *      seeds did not use of each funding token, so none is left in the payload.
      */
     function _transferAll(address token, address to) internal {
         uint256 balance = IERC20MinimalLike(token).balanceOf(address(this));

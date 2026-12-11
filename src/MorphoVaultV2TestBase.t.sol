@@ -73,6 +73,11 @@ abstract contract MorphoVaultV2PayloadTestBase is DeploymentTestBase, MorphoVaul
 
     uint256 internal deploymentGas;
 
+    // Set by `_deployFundedAndMeasure`: the funding and what the payload used of each token.
+    address[] internal fundingTokens;
+    uint256[] internal fundingAmounts;
+    uint256[] internal fundingUsed;
+
     /**********************************************************************************************/
     /*** Deployment                                                                             ***/
     /**********************************************************************************************/
@@ -115,6 +120,112 @@ abstract contract MorphoVaultV2PayloadTestBase is DeploymentTestBase, MorphoVaul
         deploymentPayload = payload;
 
         vm.label(payload, "deploymentPayload");
+    }
+
+    /**
+     * @dev `_deployFunded`, recording what the payload used of each token: what it was funded with,
+     *      less what `refundRecipient` received. The seed borrows come back with the refund, so
+     *      for the loan token this is the net cost.
+     */
+    function _deployFundedAndMeasure(
+        bytes     memory creationCode,
+        address[] memory tokens,
+        uint256[] memory amounts,
+        address          refundRecipient
+    )
+        internal returns (address payload)
+    {
+        uint256[] memory before = _balancesOf(refundRecipient, tokens);
+
+        payload = _deployFunded(creationCode, tokens, amounts);
+
+        fundingTokens  = tokens;
+        fundingAmounts = amounts;
+
+        delete fundingUsed;
+
+        for (uint256 i; i < tokens.length; ++i) {
+            uint256 refunded = IERC20TestLike(tokens[i]).balanceOf(refundRecipient) - before[i];
+
+            assertLe(refunded, amounts[i], "refund over funding");
+
+            fundingUsed.push(amounts[i] - refunded);
+        }
+    }
+
+    // What `_deployFundedAndMeasure` would record, leaving no deployment behind.
+    function _measureFundingUsed(
+        bytes     memory creationCode,
+        address[] memory tokens,
+        uint256[] memory amounts,
+        address          refundRecipient
+    )
+        internal returns (uint256[] memory used)
+    {
+        uint256 snapshot = vm.snapshotState();
+
+        _deployFundedAndMeasure(creationCode, tokens, amounts, refundRecipient);
+
+        used = fundingUsed;
+
+        vm.revertToState(snapshot);
+    }
+
+    function _balancesOf(address account, address[] memory tokens) internal view returns (uint256[] memory balances) {
+        balances = new uint256[](tokens.length);
+
+        for (uint256 i; i < tokens.length; ++i) {
+            balances[i] = IERC20TestLike(tokens[i]).balanceOf(account);
+        }
+    }
+
+    /**********************************************************************************************/
+    /*** Funding                                                                                ***/
+    /**********************************************************************************************/
+
+    // The deploy script's fixed funding is at least `multiple` times what the payload used.
+    function _assertFundingMargin(uint256 multiple) internal view {
+        for (uint256 i; i < fundingTokens.length; ++i) {
+            assertGe(fundingAmounts[i], multiple * fundingUsed[i], "funding margin");
+        }
+    }
+
+    // Each token the payload used is needed in full: one unit less of any of them and the
+    // deployment reverts, leaving nothing behind.
+    function _assertRevertsWhenShort(
+        bytes     memory creationCode,
+        address[] memory tokens,
+        uint256[] memory amounts,
+        uint256[] memory used
+    )
+        internal
+    {
+        for (uint256 i; i < tokens.length; ++i) {
+            if (used[i] == 0) continue;
+
+            uint256 snapshot = vm.snapshotState();
+
+            uint256[] memory short = new uint256[](amounts.length);
+
+            for (uint256 j; j < amounts.length; ++j) {
+                short[j] = j == i ? used[i] - 1 : amounts[j];
+            }
+
+            address predicted = _nextCreateAddress();
+
+            _fund(predicted, tokens, short);
+
+            address payload;
+
+            assembly ("memory-safe") {
+                payload := create(0, add(creationCode, 32), mload(creationCode))
+            }
+
+            assertEq(payload,                 address(0), "deployed one unit short");
+            assertEq(predicted.code.length,   0,          "code left by a reverted deployment");
+
+            vm.revertToState(snapshot);
+        }
     }
 
     /**********************************************************************************************/
@@ -189,14 +300,14 @@ abstract contract MorphoVaultV2PayloadTestBase is DeploymentTestBase, MorphoVaul
     /**********************************************************************************************/
 
     // A market the payload created and seeded: exactly the seed supply and borrow, in assets and in
-    // shares, the supply owned by DEAD, the borrow and at least `minCollateral` with the payload.
+    // shares, the supply owned by DEAD, the borrow and exactly `collateralAssets` with the payload.
     // Shares are assets times Morpho's virtual shares, as in a market that held nothing before.
     function _assertMarketSeeded(
         address             morpho,
         MarketParams memory marketParams,
         uint256             supplyAssets,
         uint256             borrowAssets,
-        uint256             minCollateral
+        uint256             collateralAssets
     )
         internal view
     {
@@ -222,16 +333,16 @@ abstract contract MorphoVaultV2PayloadTestBase is DeploymentTestBase, MorphoVaul
 
         assertEq(deadSupplyShares, totalSupplyShares, "DEAD supply shares");
         assertEq(borrowShares,     totalBorrowShares, "payload borrow shares");
-        assertGe(collateral,       minCollateral,     "seed collateral");
+        assertEq(collateral,       collateralAssets,  "seed collateral");
     }
 
-    // The whole vault supply belongs to DEAD and is worth at least `minAssets`.
-    function _assertVaultSeed(address vault, uint256 minAssets) internal view {
+    // The whole vault supply belongs to DEAD and is worth exactly `assets`.
+    function _assertVaultSeed(address vault, uint256 assets) internal view {
         IVaultV2Like vault_ = IVaultV2Like(vault);
 
         uint256 sharesPerAsset = 10 ** (18 - IERC20TestLike(vault_.asset()).decimals());
 
-        assertGe(vault_.totalAssets(),   minAssets);
+        assertEq(vault_.totalAssets(),   assets);
         assertEq(vault_.totalSupply(),   vault_.totalAssets() * sharesPerAsset);
         assertEq(vault_.balanceOf(DEAD), vault_.totalSupply());
     }

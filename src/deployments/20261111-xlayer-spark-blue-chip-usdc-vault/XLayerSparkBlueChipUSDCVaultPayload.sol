@@ -10,11 +10,18 @@ import { IVaultV2Like } from "../../interfaces/IMorphoVaultV2Like.sol";
 import { MorphoVaultV2PayloadBase } from "../../MorphoVaultV2PayloadBase.sol";
 
 /**
- * @title  XLayerSparkBlueChipUSDCVaultConfig
- * @notice Everything specific to this vault: addresses, roles, fees, timelocks, markets, seeds and
- *         the seed funding. The payload, Deploy.s.sol and the tests all read it from here.
+ * @title  XLayerSparkBlueChipUSDCVaultPayload
+ * @notice One-shot deployment payload for the Spark Blue Chip USDC Morpho Vault V2 on X Layer, in the
+ *         configuration the live vault reached across three cycles: its deployment (2026-11-11,
+ *         spUSDC and xBTC markets), the spUSDC PAU allocator (GOV-385) and the spUSDG market
+ *         (GOV-392). Its constructor creates the spUSDG oracle, checks the oracles, creates and
+ *         seeds the markets, creates and configures the vault and adapter, seeds the vault, locks
+ *         them and hands them over, keeping no role. Any failure reverts the whole deployment.
+ * @dev    The seeds are paid from tokens held by this contract, so the deployer transfers USDC,
+ *         xBTC and USDG to the payload's deterministic address before deploying it (Deploy.s.sol).
+ *         Each seed takes exactly what it needs and the rest goes to REFUND_RECIPIENT.
  */
-abstract contract XLayerSparkBlueChipUSDCVaultConfig is MorphoVaultV2PayloadBase {
+contract XLayerSparkBlueChipUSDCVaultPayload is MorphoVaultV2PayloadBase {
 
     /**********************************************************************************************/
     /*** Morpho on X Layer. Not in spark-address-registry yet: hard-coded until they are added.   ***/
@@ -83,7 +90,11 @@ abstract contract XLayerSparkBlueChipUSDCVaultConfig is MorphoVaultV2PayloadBase
     uint256 internal constant MARKET_SEED_SUPPLY           = 1e6;
     uint256 internal constant MARKET_SEED_BORROW           = 0.9e6;
     uint256 internal constant MARKET_SEED_COLLATERAL_VALUE = 1.8e6;
-    uint256 internal constant VAULT_SEED_MIN_ASSETS        = 1e6;
+    uint256 internal constant VAULT_SEED_ASSETS            = 1e6;
+
+    // Receives what the seeds do not use of the funding, the seed borrows included. Placeholder:
+    // spark-ops, which funds the deployment.
+    address internal constant REFUND_RECIPIENT = 0x95293975f62eBa19CE873BcDE0f21de2Cc32f16a;
 
     // Oracles
 
@@ -118,52 +129,9 @@ abstract contract XLayerSparkBlueChipUSDCVaultConfig is MorphoVaultV2PayloadBase
         marketParams[SPUSDG_MARKET] = MarketParams(ASSET, SPUSDG,                       ORACLE_SPUSDG, IRM, 0.945e18);
     }
 
-    /**
-     * @dev The tokens the payload needs at its address before it is deployed, for the markets
-     *      without supply and the vault seed: USDC, xBTC and USDG (minted into spUSDG). spUSDC's
-     *      collateral is minted from USDC, so it adds to the USDC amount; its buffer ends up in the
-     *      vault seed. `bufferBps` covers price moves before inclusion.
-     */
-    function _seedFunding(uint256 bufferBps) internal view returns (address[] memory tokens, uint256[] memory amounts) {
-        MarketParams[] memory markets = _marketParams();
-
-        tokens  = new address[](3);
-        amounts = new uint256[](3);
-
-        ( tokens[0], tokens[1], tokens[2] ) = ( ASSET, XBTC, XLayer.USDG );
-
-        amounts[0] = VAULT_SEED_MIN_ASSETS;
-
-        if (_needsSeed(MORPHO, markets[SPUSDC_MARKET])) {
-            amounts[0] += MARKET_SEED_SUPPLY - MARKET_SEED_BORROW
-                + _withBuffer(_vaultCollateralAssets(XLayer.SPARK_VAULT_V2_SPUSDC, ORACLE_SPUSDC, MARKET_SEED_COLLATERAL_VALUE), bufferBps);
-        }
-
-        if (_needsSeed(MORPHO, markets[XBTC_MARKET])) {
-            amounts[0] += MARKET_SEED_SUPPLY - MARKET_SEED_BORROW;
-            amounts[1]  = _withBuffer(_collateralFor(ORACLE_XBTC, MARKET_SEED_COLLATERAL_VALUE), bufferBps);
-        }
-
-        if (_needsSeed(MORPHO, markets[SPUSDG_MARKET])) {
-            amounts[0] += MARKET_SEED_SUPPLY - MARKET_SEED_BORROW;
-            amounts[2]  = _withBuffer(_vaultCollateralAssets(SPUSDG, ORACLE_SPUSDG, MARKET_SEED_COLLATERAL_VALUE), bufferBps);
-        }
-    }
-
-}
-
-/**
- * @title  XLayerSparkBlueChipUSDCVaultPayload
- * @notice One-shot deployment payload for the Spark Blue Chip USDC Morpho Vault V2 on X Layer, in the
- *         configuration the live vault reached across three cycles: its deployment (2026-11-11,
- *         spUSDC and xBTC markets), the spUSDC PAU allocator (GOV-385) and the spUSDG market
- *         (GOV-392). Its constructor creates the spUSDG oracle, checks the oracles, creates and
- *         seeds the markets, creates and configures the vault and adapter, seeds the vault, locks
- *         them and hands them over, keeping no role. Any failure reverts the whole deployment.
- * @dev    The seeds are paid from tokens held by this contract, so the deployer transfers USDC,
- *         xBTC and USDG to the payload's deterministic address before deploying it (Deploy.s.sol).
- */
-contract XLayerSparkBlueChipUSDCVaultPayload is XLayerSparkBlueChipUSDCVaultConfig {
+    /**********************************************************************************************/
+    /*** Deployment                                                                             ***/
+    /**********************************************************************************************/
 
     struct Report {
         address   vault;
@@ -201,8 +169,10 @@ contract XLayerSparkBlueChipUSDCVaultPayload is XLayerSparkBlueChipUSDCVaultConf
         _seedMarket(SPUSDC_MARKET, markets[SPUSDC_MARKET]);
         _seedMarket(XBTC_MARKET,   markets[XBTC_MARKET]);
 
-        // spUSDG's asset is USDG, used for nothing else: deposit all of it.
-        if (_needsSeed(MORPHO, markets[SPUSDG_MARKET])) _depositAllInto(SPUSDG);
+        // spUSDG's asset is USDG: mint exactly the seed's shares.
+        if (_needsSeed(MORPHO, markets[SPUSDG_MARKET])) {
+            _mintShares(SPUSDG, _collateralFor(ORACLE_SPUSDG, MARKET_SEED_COLLATERAL_VALUE));
+        }
 
         _seedMarket(SPUSDG_MARKET, markets[SPUSDG_MARKET]);
 
@@ -242,9 +212,15 @@ contract XLayerSparkBlueChipUSDCVaultPayload is XLayerSparkBlueChipUSDCVaultConf
 
         IVaultV2Like(vault).setMaxRate(MAX_RATE);
 
-        // Step 6: Vault seed, the USDC left after the market seeds
+        // Step 6: Vault seed, then refund every funding token and any minted share left over
 
-        _seedVault(vault, VAULT_SEED_MIN_ASSETS);
+        _seedVault(vault, VAULT_SEED_ASSETS);
+
+        _transferAll(ASSET,                        REFUND_RECIPIENT);
+        _transferAll(XBTC,                         REFUND_RECIPIENT);
+        _transferAll(XLayer.USDG,                  REFUND_RECIPIENT);
+        _transferAll(XLayer.SPARK_VAULT_V2_SPUSDC, REFUND_RECIPIENT);
+        _transferAll(SPUSDG,                       REFUND_RECIPIENT);
 
         // Step 7: Timelocks and abdications
 
