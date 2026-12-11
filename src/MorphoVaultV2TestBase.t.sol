@@ -402,7 +402,8 @@ abstract contract MorphoVaultV2PayloadTestBase is DeploymentTestBase, MorphoVaul
         vm.prank(allocator);
         IVaultV2Like(vault).allocate(adapter, abi.encode(marketParams), allocated);
 
-        assertEq(IVaultV2Like(vault).allocation(keccak256(_marketIdData(adapter, marketParams))), allocated);
+        // Supplying to a market that has accrued interest can round the recorded allocation down by 1.
+        assertApproxEqAbs(IVaultV2Like(vault).allocation(keccak256(_marketIdData(adapter, marketParams))), allocated, 1);
 
         vm.prank(user);
         IVaultV2Like(vault).withdraw(amount - allocated, user, user);
@@ -410,7 +411,8 @@ abstract contract MorphoVaultV2PayloadTestBase is DeploymentTestBase, MorphoVaul
         assertEq(IERC20TestLike(asset).balanceOf(user), amount - allocated);
     }
 
-    // An allocation over the market's cap reverts.
+    // An allocation one whole asset over the market's cap reverts. Not one unit over: in a market that
+    // has accrued interest, the recorded allocation can round down to exactly the cap, which is allowed.
     function _assertAllocationCapped(
         address             vault,
         address             adapter,
@@ -421,17 +423,18 @@ abstract contract MorphoVaultV2PayloadTestBase is DeploymentTestBase, MorphoVaul
         internal
     {
         address asset = IVaultV2Like(vault).asset();
+        uint256 over  = cap + 10 ** IERC20TestLike(asset).decimals();
 
-        deal(asset, user, cap + 1);
+        deal(asset, user, over);
 
         vm.startPrank(user);
-        IERC20TestLike(asset).approve(vault, cap + 1);
-        IVaultV2Like(vault).deposit(cap + 1, user);
+        IERC20TestLike(asset).approve(vault, over);
+        IVaultV2Like(vault).deposit(over, user);
         vm.stopPrank();
 
         vm.prank(allocator);
         vm.expectRevert();
-        IVaultV2Like(vault).allocate(adapter, abi.encode(marketParams), cap + 1);
+        IVaultV2Like(vault).allocate(adapter, abi.encode(marketParams), over);
     }
 
     /**********************************************************************************************/

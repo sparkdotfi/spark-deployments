@@ -80,7 +80,7 @@ contract EthereumSentoraSparkPYUSDVaultPayloadTest is EthereumSentoraSparkPYUSDV
         EthereumSentoraSparkPYUSDVaultPayload.Report memory report =
             EthereumSentoraSparkPYUSDVaultPayload(deploymentPayload).report();
 
-        // WETH, WBTC and weETH are created and seeded by the payload; cbBTC already had supply.
+        // WETH, WBTC and weETH are created and seeded by the payload; cbBTC was already seeded.
         bool[4] memory expectedSeeded = [true, true, false, true];
 
         for (uint256 i; i < 4; ++i) {
@@ -98,9 +98,11 @@ contract EthereumSentoraSparkPYUSDVaultPayloadTest is EthereumSentoraSparkPYUSDV
             );
         }
 
-        ( uint128 cbbtcSupply,,,,, ) = IMorphoLike(MORPHO).market(report.marketIds[CBBTC_]);
+        // Seeded before the fork block by someone else: 1 PYUSD supplied, 0.89 borrowed.
+        ( uint128 cbbtcSupply,, uint128 cbbtcBorrow,,, ) = IMorphoLike(MORPHO).market(report.marketIds[CBBTC_]);
 
-        assertGt(cbbtcSupply, MARKET_SEED_SUPPLY);
+        assertGe(cbbtcSupply, MARKET_SEED_SUPPLY);
+        assertGt(cbbtcBorrow, 0);
     }
 
     function test_roles() public view {
