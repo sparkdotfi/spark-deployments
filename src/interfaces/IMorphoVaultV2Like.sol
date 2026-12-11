@@ -118,7 +118,11 @@ interface IVaultV2Like {
 
     function balanceOf(address account) external view returns (uint256);
 
+    function convertToAssets(uint256 shares) external view returns (uint256);
+
     function curator() external view returns (address);
+
+    function decimals() external view returns (uint8);
 
     function executableAt(bytes memory data) external view returns (uint256);
 

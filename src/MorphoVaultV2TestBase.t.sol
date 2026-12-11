@@ -15,6 +15,8 @@ import { MorphoVaultV2PayloadBase } from "./MorphoVaultV2PayloadBase.sol";
 
 import { DeploymentTestBase } from "./TestBase.t.sol";
 
+import { Vm } from "../lib/forge-std/src/Vm.sol";
+
 interface IERC20TestLike {
 
     function approve(address spender, uint256 amount) external returns (bool);
@@ -22,6 +24,35 @@ interface IERC20TestLike {
     function balanceOf(address account) external view returns (uint256);
 
     function decimals() external view returns (uint8);
+
+}
+
+// The Spark Liquidity Layer controller (MainnetController or ForeignController) and its rate limits.
+interface IALMControllerLike {
+
+    function LIMIT_4626_DEPOSIT() external view returns (bytes32);
+
+    function LIMIT_4626_WITHDRAW() external view returns (bytes32);
+
+    function RELAYER() external view returns (bytes32);
+
+    function grantRole(bytes32 role, address account) external;
+
+    function maxExchangeRates(address token) external view returns (uint256);
+
+    function setMaxExchangeRate(address token, uint256 shares, uint256 maxExpectedAssets) external;
+
+    function depositERC4626(address token, uint256 amount, uint256 minSharesOut) external returns (uint256 shares);
+
+    function withdrawERC4626(address token, uint256 amount, uint256 maxSharesIn) external returns (uint256 shares);
+
+}
+
+interface IALMRateLimitsLike {
+
+    function getCurrentRateLimit(bytes32 key) external view returns (uint256);
+
+    function setRateLimitData(bytes32 key, uint256 maxAmount, uint256 slope) external;
 
 }
 
@@ -33,6 +64,12 @@ abstract contract MorphoVaultV2PayloadTestBase is DeploymentTestBase, MorphoVaul
 
     uint256 internal constant TX_GAS_CAP   = 1 << 24;  // EIP-7825
     uint256 internal constant MAX_INITCODE = 49_152;   // EIP-3860
+
+    uint256 internal constant MORPHO_VIRTUAL_SHARES = 1e6;  // SharesMathLib.VIRTUAL_SHARES
+
+    bytes32 internal constant SET_IS_ALLOCATOR_TOPIC = keccak256("SetIsAllocator(address,bool)");
+    bytes32 internal constant SET_IS_SENTINEL_TOPIC  = keccak256("SetIsSentinel(address,bool)");
+    bytes32 internal constant TRANSFER_TOPIC         = keccak256("Transfer(address,address,uint256)");
 
     uint256 internal deploymentGas;
 
@@ -151,8 +188,9 @@ abstract contract MorphoVaultV2PayloadTestBase is DeploymentTestBase, MorphoVaul
     /*** Markets and seeds                                                                      ***/
     /**********************************************************************************************/
 
-    // A market the payload seeded: exactly the seed supply and borrow, the supply owned by DEAD, the
-    // borrow and at least `minCollateral` with the payload.
+    // A market the payload created and seeded: exactly the seed supply and borrow, in assets and in
+    // shares, the supply owned by DEAD, the borrow and at least `minCollateral` with the payload.
+    // Shares are assets times Morpho's virtual shares, as in a market that held nothing before.
     function _assertMarketSeeded(
         address             morpho,
         MarketParams memory marketParams,
@@ -164,18 +202,27 @@ abstract contract MorphoVaultV2PayloadTestBase is DeploymentTestBase, MorphoVaul
     {
         bytes32 id = _marketId(marketParams);
 
-        ( uint128 supplied,, uint128 borrowed,, uint128 lastUpdate, ) = IMorphoLike(morpho).market(id);
+        (
+            uint128 supplied,
+            uint128 totalSupplyShares,
+            uint128 borrowed,
+            uint128 totalBorrowShares,
+            uint128 lastUpdate,
+        ) = IMorphoLike(morpho).market(id);
 
         assertGt(lastUpdate, 0, "market not created");
         assertEq(supplied,   supplyAssets, "seed supply");
         assertEq(borrowed,   borrowAssets, "seed borrow");
 
+        assertEq(totalSupplyShares, supplyAssets * MORPHO_VIRTUAL_SHARES, "seed supply shares");
+        assertEq(totalBorrowShares, borrowAssets * MORPHO_VIRTUAL_SHARES, "seed borrow shares");
+
         ( uint256 deadSupplyShares,, )                 = IMorphoLike(morpho).position(id, DEAD);
         ( , uint128 borrowShares, uint128 collateral ) = IMorphoLike(morpho).position(id, deploymentPayload);
 
-        assertGt(deadSupplyShares, 0,             "no DEAD supply");
-        assertGt(borrowShares,     0,             "no payload borrow");
-        assertGe(collateral,       minCollateral, "seed collateral");
+        assertEq(deadSupplyShares, totalSupplyShares, "DEAD supply shares");
+        assertEq(borrowShares,     totalBorrowShares, "payload borrow shares");
+        assertGe(collateral,       minCollateral,     "seed collateral");
     }
 
     // The whole vault supply belongs to DEAD and is worth at least `minAssets`.
@@ -252,6 +299,12 @@ abstract contract MorphoVaultV2PayloadTestBase is DeploymentTestBase, MorphoVaul
 
         assertFalse(vault_.isAllocator(account));
         assertFalse(vault_.isSentinel(account));
+    }
+
+    // For accounts that hold another role, or none, and must not allocate or revoke.
+    function _assertNotAllocatorOrSentinel(address vault, address account) internal view {
+        assertFalse(IVaultV2Like(vault).isAllocator(account), "unexpected allocator");
+        assertFalse(IVaultV2Like(vault).isSentinel(account),  "unexpected sentinel");
     }
 
     function _assertNoBalances(address account, address[] memory tokens) internal view {
@@ -379,6 +432,197 @@ abstract contract MorphoVaultV2PayloadTestBase is DeploymentTestBase, MorphoVaul
         vm.prank(allocator);
         vm.expectRevert();
         IVaultV2Like(vault).allocate(adapter, abi.encode(marketParams), cap + 1);
+    }
+
+    /**********************************************************************************************/
+    /*** Deployment events                                                                      ***/
+    /**********************************************************************************************/
+
+    // The vault's `topic` events in `logs`, as recorded with vm.recordLogs around the deployment,
+    // are exactly `accounts` and `isSet`, in that order. For SetIsAllocator and SetIsSentinel.
+    function _assertRoleEvents(
+        Vm.Log[] memory logs,
+        address         vault,
+        bytes32         topic,
+        address[] memory accounts,
+        bool[]    memory isSet
+    )
+        internal pure
+    {
+        uint256 count;
+
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].emitter != vault || logs[i].topics[0] != topic) continue;
+
+            assertLt(count, accounts.length, "more role events than expected");
+
+            assertEq(address(uint160(uint256(logs[i].topics[1]))), accounts[count], "role event account");
+            assertEq(abi.decode(logs[i].data, (bool)),             isSet[count],    "role event value");
+
+            ++count;
+        }
+
+        assertEq(count, accounts.length, "fewer role events than expected");
+    }
+
+    // The vault's only share transfer during the deployment is the seed, minted to DEAD.
+    function _assertOnlySeedMint(Vm.Log[] memory logs, address vault, uint256 shares) internal pure {
+        uint256 count;
+
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].emitter != vault || logs[i].topics[0] != TRANSFER_TOPIC) continue;
+
+            assertEq(address(uint160(uint256(logs[i].topics[1]))), address(0), "transfer not a mint");
+            assertEq(address(uint160(uint256(logs[i].topics[2]))), DEAD,       "mint not to DEAD");
+            assertEq(abi.decode(logs[i].data, (uint256)),          shares,     "seed shares");
+
+            ++count;
+        }
+
+        assertEq(count, 1, "share transfers");
+    }
+
+    /**********************************************************************************************/
+    /*** Spark Liquidity Layer onboarding                                                       ***/
+    /**********************************************************************************************/
+
+    /**
+     * @dev What the spell that onboards the vault does, as `SLLHelpers.configureERC4626Vault` in
+     *      spark-spells: a deposit limit, unlimited withdrawals and a maximum of `maxAssetsPerShare`
+     *      whole assets per whole share. `admin` is the Spark Proxy or the chain's Spark Executor.
+     *      Then deposits up to the limit through the controller and withdraws it all, as a relayer.
+     */
+    function _assertLiquidityLayerOnboarding(
+        address vault,
+        address controller,
+        address rateLimits,
+        address almProxy,
+        address admin,
+        uint256 depositMax,
+        uint256 depositSlope,
+        uint256 maxAssetsPerShare
+    )
+        internal
+    {
+        address relayer = _onboardToLiquidityLayer(vault, controller, rateLimits, admin, depositMax, depositSlope, maxAssetsPerShare);
+
+        _assertLiquidityLayerDepositAndWithdraw(vault, controller, rateLimits, almProxy, relayer, depositMax);
+    }
+
+    function _onboardToLiquidityLayer(
+        address vault,
+        address controller,
+        address rateLimits,
+        address admin,
+        uint256 depositMax,
+        uint256 depositSlope,
+        uint256 maxAssetsPerShare
+    )
+        internal returns (address relayer)
+    {
+        IALMControllerLike controller_ = IALMControllerLike(controller);
+
+        relayer = makeAddr("relayer");
+
+        bytes32 depositKey  = keccak256(abi.encode(controller_.LIMIT_4626_DEPOSIT(),  vault));
+        bytes32 withdrawKey = keccak256(abi.encode(controller_.LIMIT_4626_WITHDRAW(), vault));
+
+        // Not onboarded until the spell.
+        assertEq(IALMRateLimitsLike(rateLimits).getCurrentRateLimit(depositKey), 0);
+        assertEq(controller_.maxExchangeRates(vault),                            0);
+
+        uint256 shareUnit = 10 ** IVaultV2Like(vault).decimals();
+        uint256 assetUnit = 10 ** IERC20TestLike(IVaultV2Like(vault).asset()).decimals();
+
+        vm.startPrank(admin);
+        IALMRateLimitsLike(rateLimits).setRateLimitData(depositKey,  depositMax,        depositSlope);
+        IALMRateLimitsLike(rateLimits).setRateLimitData(withdrawKey, type(uint256).max, 0);
+        controller_.setMaxExchangeRate(vault, shareUnit, maxAssetsPerShare * assetUnit);
+        controller_.grantRole(controller_.RELAYER(), relayer);
+        vm.stopPrank();
+
+        // As the controller stores it: assets per share, scaled by 1e36.
+        assertEq(controller_.maxExchangeRates(vault), 1e36 * maxAssetsPerShare * assetUnit / shareUnit);
+    }
+
+    // Deposits up to the limit through the controller, then withdraws it all, as `relayer`.
+    function _assertLiquidityLayerDepositAndWithdraw(
+        address vault,
+        address controller,
+        address rateLimits,
+        address almProxy,
+        address relayer,
+        uint256 depositMax
+    )
+        internal
+    {
+        address asset = IVaultV2Like(vault).asset();
+
+        uint256 proxyAssets = IERC20TestLike(asset).balanceOf(almProxy);
+        uint256 proxyShares = IVaultV2Like(vault).balanceOf(almProxy);
+        uint256 vaultAssets = IVaultV2Like(vault).totalAssets();
+
+        deal(asset, almProxy, proxyAssets + depositMax + 1);
+
+        uint256 shares = _assertLiquidityLayerDeposit(vault, controller, rateLimits, relayer, depositMax);
+
+        assertEq(IVaultV2Like(vault).balanceOf(almProxy), proxyShares + shares);
+        assertEq(IVaultV2Like(vault).totalAssets(),       vaultAssets + depositMax);
+
+        uint256 withdrawn = _assertLiquidityLayerWithdrawal(vault, controller, rateLimits, relayer, shares);
+
+        assertEq(IERC20TestLike(asset).balanceOf(almProxy), proxyAssets + 1 + withdrawn);
+        assertEq(IVaultV2Like(vault).totalAssets(),         vaultAssets + depositMax - withdrawn);
+
+        // At most rounding dust is left.
+        assertLe(IVaultV2Like(vault).convertToAssets(IVaultV2Like(vault).balanceOf(almProxy) - proxyShares), 1);
+    }
+
+    function _assertLiquidityLayerDeposit(
+        address vault,
+        address controller,
+        address rateLimits,
+        address relayer,
+        uint256 depositMax
+    )
+        internal returns (uint256 shares)
+    {
+        bytes32 depositKey = keccak256(abi.encode(IALMControllerLike(controller).LIMIT_4626_DEPOSIT(), vault));
+
+        vm.startPrank(relayer);
+
+        vm.expectRevert();
+        IALMControllerLike(controller).depositERC4626(vault, depositMax + 1, 0);
+
+        shares = IALMControllerLike(controller).depositERC4626(vault, depositMax, 0);
+
+        vm.stopPrank();
+
+        assertApproxEqAbs(IVaultV2Like(vault).convertToAssets(shares), depositMax, 1);
+
+        assertEq(IALMRateLimitsLike(rateLimits).getCurrentRateLimit(depositKey), 0);
+    }
+
+    // Withdraws all `shares` are worth: withdrawals are unlimited and restore the deposit limit.
+    function _assertLiquidityLayerWithdrawal(
+        address vault,
+        address controller,
+        address rateLimits,
+        address relayer,
+        uint256 shares
+    )
+        internal returns (uint256 withdrawn)
+    {
+        bytes32 depositKey  = keccak256(abi.encode(IALMControllerLike(controller).LIMIT_4626_DEPOSIT(),  vault));
+        bytes32 withdrawKey = keccak256(abi.encode(IALMControllerLike(controller).LIMIT_4626_WITHDRAW(), vault));
+
+        withdrawn = IVaultV2Like(vault).convertToAssets(shares);
+
+        vm.prank(relayer);
+        IALMControllerLike(controller).withdrawERC4626(vault, withdrawn, type(uint256).max);
+
+        assertEq(IALMRateLimitsLike(rateLimits).getCurrentRateLimit(depositKey),  withdrawn);
+        assertEq(IALMRateLimitsLike(rateLimits).getCurrentRateLimit(withdrawKey), type(uint256).max);
     }
 
     /**********************************************************************************************/

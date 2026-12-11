@@ -40,6 +40,10 @@ The tests fork Ethereum at block 26,539,400, before the live deployment. At that
 
 The cbBTC market already has supply, so it needs no seed.
 
+`EthereumSentoraSparkPYUSDVaultPayloadLiveTest` forks at block 26,539,700, after the live vault (`0x5c08…7316`, adapter `0xD26d…3429`) was handed to the Spark Proxy at block 26,539,626. There it deploys the payload, which finds all four markets seeded and needs only the 1 PYUSD vault seed. `test_matchesLiveVault` then compares every setting, role and cap with the live vault.
+
+`test_liquidityLayerOnboarding` applies what the December 17, 2026 spell does after the handover: 10M PYUSD of deposits refilling at 100M a day, unlimited withdrawals, and at most 3 PYUSD per share. It then deposits and withdraws through the Liquidity Layer controller.
+
 ## Differences from the scripted deployment
 
 - **Seed positions.** The seed borrows belong to the payload, not to the deployer EOA. The borrowed PYUSD funds the vault seed, so the deployer pays 1.3 PYUSD net rather than 4 PYUSD gross.

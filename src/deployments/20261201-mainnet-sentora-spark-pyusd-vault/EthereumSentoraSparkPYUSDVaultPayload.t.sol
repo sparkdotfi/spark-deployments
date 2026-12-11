@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 pragma solidity ^0.8.34;
 
+import { Vm } from "../../../lib/forge-std/src/Vm.sol";
+
+import { Ethereum } from "../../../lib/spark-address-registry/src/Ethereum.sol";
+
 import { IMorphoLike, MarketParams } from "../../interfaces/IMorphoLike.sol";
 
 import { IVaultV2Like } from "../../interfaces/IMorphoVaultV2Like.sol";
@@ -112,6 +116,12 @@ contract EthereumSentoraSparkPYUSDVaultPayloadTest is EthereumSentoraSparkPYUSDV
         assertTrue(vault_.isSentinel(SENTINEL_SOTER));
         assertTrue(vault_.isSentinel(SENTINEL_SENTORA));
         assertTrue(vault_.isSentinel(SENTINEL_SPARK));
+
+        // Governance, the curator and the Liquidity Layer only allocate through the allocators above.
+        _assertNotAllocatorOrSentinel(vault, OWNER);
+        _assertNotAllocatorOrSentinel(vault, CURATOR);
+        _assertNotAllocatorOrSentinel(vault, Ethereum.ALM_PROXY);
+        _assertNotAllocatorOrSentinel(vault, Ethereum.ALM_RELAYER_MULTISIG);
     }
 
     function test_payloadKeepsNoRoleOrFunds() public view {
@@ -180,9 +190,55 @@ contract EthereumSentoraSparkPYUSDVaultPayloadTest is EthereumSentoraSparkPYUSDV
         _assertAllocationCapped(vault, adapter, ALLOCATOR_SENTORA_EOA, _market(WEETH_), 5_000_000e6);
     }
 
+    // What the December 17, 2026 spell does after the handover (item 6): 10M deposits refilling at
+    // 100M a day, unlimited withdrawals, at most 3 PYUSD per share.
+    function test_liquidityLayerOnboarding() public {
+        _assertLiquidityLayerOnboarding({
+            vault             : vault,
+            controller        : Ethereum.ALM_CONTROLLER,
+            rateLimits        : Ethereum.ALM_RATE_LIMITS,
+            almProxy          : Ethereum.ALM_PROXY,
+            admin             : Ethereum.SPARK_PROXY,
+            depositMax        : 10_000_000e6,
+            depositSlope      : uint256(100_000_000e6) / 1 days,
+            maxAssetsPerShare : 3
+        });
+    }
+
 }
 
 contract EthereumSentoraSparkPYUSDVaultPayloadEdgeCasesTest is EthereumSentoraSparkPYUSDVaultPayloadTestBase {
+
+    // The payload is a temporary allocator for `setMaxRate` only, and the seed is the only mint.
+    function test_deploymentEvents() public {
+        vm.recordLogs();
+
+        _deploy();
+
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+
+        address[] memory allocators = new address[](4);
+        bool[]    memory allocated  = new bool[](4);
+
+        ( allocators[0], allocated[0] ) = ( ALLOCATOR_SENTORA_SAFE, true  );
+        ( allocators[1], allocated[1] ) = ( ALLOCATOR_SENTORA_EOA,  true  );
+        ( allocators[2], allocated[2] ) = ( deploymentPayload,      true  );
+        ( allocators[3], allocated[3] ) = ( deploymentPayload,      false );
+
+        _assertRoleEvents(logs, vault, SET_IS_ALLOCATOR_TOPIC, allocators, allocated);
+
+        address[] memory sentinels = new address[](4);
+        bool[]    memory sentinel  = new bool[](4);
+
+        ( sentinels[0], sentinel[0] ) = ( SENTINEL_SOTER_GOVOPS, true );
+        ( sentinels[1], sentinel[1] ) = ( SENTINEL_SOTER,        true );
+        ( sentinels[2], sentinel[2] ) = ( SENTINEL_SENTORA,      true );
+        ( sentinels[3], sentinel[3] ) = ( SENTINEL_SPARK,        true );
+
+        _assertRoleEvents(logs, vault, SET_IS_SENTINEL_TOPIC, sentinels, sentinel);
+
+        _assertOnlySeedMint(logs, vault, 1e18);
+    }
 
     // Without the seeds at its address the whole deployment reverts: no market, vault or role is left behind.
     function test_revertsWhenNotFunded() public {
@@ -231,6 +287,70 @@ contract EthereumSentoraSparkPYUSDVaultPayloadEdgeCasesTest is EthereumSentoraSp
         assertTrue(report.marketSeeded[WBTC_]);
 
         assertEq(IVaultV2Like(vault).owner(), OWNER);
+    }
+
+}
+
+contract EthereumSentoraSparkPYUSDVaultPayloadLiveTest is EthereumSentoraSparkPYUSDVaultPayloadTestBase {
+
+    // The live vault, deployed and configured by the Phoenix Labs deployer, for comparing configuration.
+    address internal constant LIVE_VAULT   = 0x5c0896de1d85AeEb77731f16f2cAfB3133947316;
+    address internal constant LIVE_ADAPTER = 0xD26d92b91DeD5944D78AFFC037ea21eB5b383429;
+
+    function setUp() public override {
+        // Ethereum block 26,539,700, 2026-12-02, after the live vault was handed to the Spark Proxy
+        // (block 26,539,626) and before the December 17 spell: all four markets exist with seeds.
+        vm.createSelectFork(getChain("mainnet").rpcUrl, 26_539_700);
+
+        _deploy();
+    }
+
+    function test_matchesLiveVault() public view {
+        _assertSameSettings(_vaultSettings(vault, adapter), _vaultSettings(LIVE_VAULT, LIVE_ADAPTER));
+
+        IVaultV2Like live = IVaultV2Like(LIVE_VAULT);
+
+        assertEq(live.forceDeallocatePenalty(LIVE_ADAPTER), FORCE_DEALLOCATE_PENALTY);
+        assertEq(live.liquidityAdapter(),                   address(0));
+
+        _assertSingleAdapterNoGates(LIVE_VAULT, LIVE_ADAPTER, ADAPTER_REGISTRY);
+
+        assertTrue(live.isAllocator(ALLOCATOR_SENTORA_SAFE));
+        assertTrue(live.isAllocator(ALLOCATOR_SENTORA_EOA));
+
+        assertTrue(live.isSentinel(SENTINEL_SOTER_GOVOPS));
+        assertTrue(live.isSentinel(SENTINEL_SOTER));
+        assertTrue(live.isSentinel(SENTINEL_SENTORA));
+        assertTrue(live.isSentinel(SENTINEL_SPARK));
+
+        _assertNotAllocatorOrSentinel(LIVE_VAULT, OWNER);
+        _assertNotAllocatorOrSentinel(LIVE_VAULT, CURATOR);
+
+        _assertCaps(LIVE_VAULT, _adapterIdData(LIVE_ADAPTER), ADAPTER_ABSOLUTE_CAP);
+
+        _assertMarketCaps(LIVE_VAULT, LIVE_ADAPTER, _market(WETH_),  50_000_000e6);
+        _assertMarketCaps(LIVE_VAULT, LIVE_ADAPTER, _market(WBTC_),  50_000_000e6);
+        _assertMarketCaps(LIVE_VAULT, LIVE_ADAPTER, _market(CBBTC_), 50_000_000e6);
+        _assertMarketCaps(LIVE_VAULT, LIVE_ADAPTER, _market(WEETH_),  5_000_000e6);
+    }
+
+    // Deployed after the live vault, the payload seeds no market and needs only the vault seed.
+    function test_reusesLiveMarkets() public view {
+        EthereumSentoraSparkPYUSDVaultPayload.Report memory report =
+            EthereumSentoraSparkPYUSDVaultPayload(deploymentPayload).report();
+
+        for (uint256 i; i < 4; ++i) {
+            assertEq(report.marketIds[i], _marketId(_market(i)));
+            assertFalse(report.marketSeeded[i]);
+        }
+
+        ( address[] memory tokens, uint256[] memory amounts ) = _seedFunding(0);
+
+        for (uint256 i; i < tokens.length; ++i) {
+            assertEq(amounts[i], tokens[i] == ASSET ? VAULT_SEED_MIN_ASSETS : 0);
+        }
+
+        _assertVaultSeed(vault, VAULT_SEED_MIN_ASSETS);
     }
 
 }

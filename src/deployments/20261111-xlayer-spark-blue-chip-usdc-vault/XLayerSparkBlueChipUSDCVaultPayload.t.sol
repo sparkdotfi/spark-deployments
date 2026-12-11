@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 pragma solidity ^0.8.34;
 
+import { Vm } from "../../../lib/forge-std/src/Vm.sol";
+
 import { XLayer } from "../../../lib/spark-address-registry/src/XLayer.sol";
 
 import {
@@ -124,6 +126,11 @@ contract XLayerSparkBlueChipUSDCVaultPayloadTest is XLayerSparkBlueChipUSDCVault
 
         assertTrue(vault_.isSentinel(SENTINEL_SOTER));
         assertTrue(vault_.isSentinel(SENTINEL_SPARK));
+
+        // Governance, the curator and the spUSDC PAU proxy, which receives the fees, hold no other role.
+        _assertNotAllocatorOrSentinel(vault, OWNER);
+        _assertNotAllocatorOrSentinel(vault, CURATOR);
+        _assertNotAllocatorOrSentinel(vault, XLayer.SPUSDC_PAU_ALM_PROXY);
     }
 
     function test_payloadKeepsNoRoleOrFunds() public view {
@@ -218,6 +225,35 @@ contract XLayerSparkBlueChipUSDCVaultPayloadTest is XLayerSparkBlueChipUSDCVault
 }
 
 contract XLayerSparkBlueChipUSDCVaultPayloadEdgeCasesTest is XLayerSparkBlueChipUSDCVaultPayloadTestBase {
+
+    // The payload is a temporary allocator for `setMaxRate` only, and the seed is the only mint.
+    function test_deploymentEvents() public {
+        vm.recordLogs();
+
+        _deploy();
+
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+
+        address[] memory allocators = new address[](4);
+        bool[]    memory allocated  = new bool[](4);
+
+        ( allocators[0], allocated[0] ) = ( ALLOCATOR_RELAYER, true  );
+        ( allocators[1], allocated[1] ) = ( ALLOCATOR_PAU,     true  );
+        ( allocators[2], allocated[2] ) = ( deploymentPayload, true  );
+        ( allocators[3], allocated[3] ) = ( deploymentPayload, false );
+
+        _assertRoleEvents(logs, vault, SET_IS_ALLOCATOR_TOPIC, allocators, allocated);
+
+        address[] memory sentinels = new address[](2);
+        bool[]    memory sentinel  = new bool[](2);
+
+        ( sentinels[0], sentinel[0] ) = ( SENTINEL_SOTER, true );
+        ( sentinels[1], sentinel[1] ) = ( SENTINEL_SPARK, true );
+
+        _assertRoleEvents(logs, vault, SET_IS_SENTINEL_TOPIC, sentinels, sentinel);
+
+        _assertOnlySeedMint(logs, vault, VAULT_SEED_MIN_ASSETS * 1e12);
+    }
 
     // Without the seeds at its address the whole deployment reverts, including the oracle creation.
     function test_revertsWhenNotFunded() public {

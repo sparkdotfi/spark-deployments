@@ -76,5 +76,9 @@ Gas is the binding limit: `createVaultV2` alone costs about 4.5M, and each marke
 2. Rewrite its `...Config` constants, `_marketParams()` and `_seedFunding()`.
 3. Edit the constructor: add or remove helper calls and markets, and choose `_mintShares` or `_depositAllInto` for each vault-token collateral.
 4. Point the tests at the new values. If a live or reference vault exists, compare against it with `_vaultSettings` and `_assertSameSettings`.
+5. Keep the checks every vault test has:
+   - `_assertNotAllocatorOrSentinel` for the owner, the curator and any Liquidity Layer proxy that receives fees but must not allocate;
+   - a `test_deploymentEvents` that records the logs around the deployment, then checks with `_assertRoleEvents` that the allocator and sentinel events come in order (the payload is added as allocator, then removed), and with `_assertOnlySeedMint` that the seed to DEAD is the only share mint.
+6. If a spell will onboard the vault to the Spark Liquidity Layer, add a `test_liquidityLayerOnboarding` with `_assertLiquidityLayerOnboarding` and the spell's values. It acts as the Spark Proxy or the chain's Spark Executor to set the rate limits and the maximum exchange rate, then deposits up to the limit through the controller and withdraws it all. The spell itself stays in spark-spells: those settings need governance's role.
 
 Only add a helper to the base when a deployment needs it, so the base carries no untested paths. Examples are a liquidity adapter, a skim recipient, a second adapter, or gates.

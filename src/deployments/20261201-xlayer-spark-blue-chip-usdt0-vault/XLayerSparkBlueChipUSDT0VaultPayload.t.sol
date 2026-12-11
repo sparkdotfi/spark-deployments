@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 pragma solidity ^0.8.34;
 
+import { Vm } from "../../../lib/forge-std/src/Vm.sol";
+
 import { XLayer } from "../../../lib/spark-address-registry/src/XLayer.sol";
 
 import { IMorphoOracleLike, MarketParams } from "../../interfaces/IMorphoLike.sol";
@@ -125,6 +127,11 @@ contract XLayerSparkBlueChipUSDT0VaultPayloadTest is XLayerSparkBlueChipUSDT0Vau
 
         assertTrue(vault_.isSentinel(SENTINEL_SOTER));
         assertTrue(vault_.isSentinel(SENTINEL_SPARK));
+
+        // Governance, the curator and the spUSDT ALM proxy, which receives the fees, hold no other role.
+        _assertNotAllocatorOrSentinel(vault, OWNER);
+        _assertNotAllocatorOrSentinel(vault, CURATOR);
+        _assertNotAllocatorOrSentinel(vault, XLayer.ALM_PROXY);
     }
 
     function test_payloadKeepsNoRoleOrFunds() public view {
@@ -223,9 +230,55 @@ contract XLayerSparkBlueChipUSDT0VaultPayloadTest is XLayerSparkBlueChipUSDT0Vau
         _assertAllocationCapped(vault, adapter, ALLOCATOR_AGENT, _market(SPUSDC_MARKET), SPUSDC_CAP);
     }
 
+    // What the December 17, 2026 spell does after the handover (X Layer item 3), for spUSDT's ALM
+    // controller: 10M deposits refilling at 100M a day, unlimited withdrawals, at most 3 USDT0 per share.
+    function test_liquidityLayerOnboarding() public {
+        _assertLiquidityLayerOnboarding({
+            vault             : vault,
+            controller        : XLayer.ALM_CONTROLLER,
+            rateLimits        : XLayer.ALM_RATE_LIMITS,
+            almProxy          : XLayer.ALM_PROXY,
+            admin             : XLayer.SPARK_EXECUTOR,
+            depositMax        : 10_000_000e6,
+            depositSlope      : uint256(100_000_000e6) / 1 days,
+            maxAssetsPerShare : 3
+        });
+    }
+
 }
 
 contract XLayerSparkBlueChipUSDT0VaultPayloadEdgeCasesTest is XLayerSparkBlueChipUSDT0VaultPayloadTestBase {
+
+    // The payload is a temporary allocator for `setMaxRate` only, and the seed is the only mint.
+    // With no buffer, the seed is exactly VAULT_SEED_MIN_ASSETS.
+    function test_deploymentEvents() public {
+        vm.recordLogs();
+
+        _deploy(0);
+
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+
+        address[] memory allocators = new address[](5);
+        bool[]    memory allocated  = new bool[](5);
+
+        ( allocators[0], allocated[0] ) = ( ALLOCATOR_RELAYER,   true  );
+        ( allocators[1], allocated[1] ) = ( ALLOCATOR_FREEZABLE, true  );
+        ( allocators[2], allocated[2] ) = ( ALLOCATOR_AGENT,     true  );
+        ( allocators[3], allocated[3] ) = ( deploymentPayload,   true  );
+        ( allocators[4], allocated[4] ) = ( deploymentPayload,   false );
+
+        _assertRoleEvents(logs, vault, SET_IS_ALLOCATOR_TOPIC, allocators, allocated);
+
+        address[] memory sentinels = new address[](2);
+        bool[]    memory sentinel  = new bool[](2);
+
+        ( sentinels[0], sentinel[0] ) = ( SENTINEL_SOTER, true );
+        ( sentinels[1], sentinel[1] ) = ( SENTINEL_SPARK, true );
+
+        _assertRoleEvents(logs, vault, SET_IS_SENTINEL_TOPIC, sentinels, sentinel);
+
+        _assertOnlySeedMint(logs, vault, VAULT_SEED_MIN_ASSETS * 1e12);
+    }
 
     // Without the seeds at its address the whole deployment reverts, including the oracle creation.
     function test_revertsWhenNotFunded() public {
